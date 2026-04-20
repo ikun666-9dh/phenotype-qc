@@ -1,0 +1,355 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(ROOT / "src" / "phenotype_qc.py"), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=ROOT,
+    )
+
+
+def write_schema(path: Path) -> None:
+    path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "required_columns": ["sample_id", "PH", "EH", "CC"],
+                "numeric_columns": ["PH", "EH", "CC"],
+                "allowed_values": {"CC": [0, 1, "0", "1"]},
+                "missing_rate_thresholds": {"PH": 0.2},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_single_file_mode_with_schema_and_sample_list(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    sample_list_path = tmp_path / "genotype_ids.txt"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "single"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    column_summary_path = output_root / "summary_columns.tsv"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n"
+        "S2\tNA\tbad\t2\n"
+        "S9\t118.1\t48.8\t0\n",
+        encoding="utf-8",
+    )
+    write_schema(schema_path)
+    sample_list_path.write_text("S1\nS2\nS3\n", encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--sample-list",
+        str(sample_list_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert report_path.exists()
+    assert summary_path.exists()
+    assert column_summary_path.exists()
+    assert (detail_dir / "invalid_allowed_values.tsv").exists()
+    assert (detail_dir / "missing_rate_threshold_violations.tsv").exists()
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    ph_summary = next(
+        row for row in file_summary["column_summary"] if row["column"] == "PH"
+    )
+    sample_id_summary = next(
+        row for row in file_summary["column_summary"] if row["column"] == "sample_id"
+    )
+
+    assert file_summary["issue_counts"]["non_numeric_values"] == 1
+    assert file_summary["issue_counts"]["invalid_allowed_values"] == 1
+    assert file_summary["issue_counts"]["missing_rate_threshold_violations"] == 1
+    assert file_summary["issue_counts"]["phenotype_ids_missing_from_genotype"] == 1
+    assert file_summary["issue_counts"]["genotype_ids_missing_from_phenotype"] == 1
+    assert ph_summary["missing_count"] == 1
+    assert ph_summary["missing_rate"] == 0.333333
+    assert ph_summary["missing_rate_threshold"] == 0.2
+    assert ph_summary["exceeds_missing_rate_threshold"] is True
+    assert sample_id_summary["missing_rate_threshold"] is None
+
+    invalid_values = (detail_dir / "invalid_allowed_values.tsv").read_text(encoding="utf-8")
+    report = report_path.read_text(encoding="utf-8")
+    column_summary = column_summary_path.read_text(encoding="utf-8")
+    threshold_violations = (
+        detail_dir / "missing_rate_threshold_violations.tsv"
+    ).read_text(encoding="utf-8")
+    missing_ids = (
+        detail_dir / "phenotype_ids_missing_from_genotype.tsv"
+    ).read_text(encoding="utf-8")
+
+    assert "\t2\n" in invalid_values
+    assert "#### Missingness by Column" in report
+    assert "| PH | 1 | 0.333 | 0.200 | yes |" in report
+    assert "missing_rate_threshold" in column_summary
+    assert "PH" in threshold_violations
+    assert "S9" in missing_ids
+
+
+def test_missing_rate_equal_to_threshold_is_not_flagged(tmp_path: Path) -> None:
+    input_path = tmp_path / "exact_threshold.tsv"
+    schema_path = tmp_path / "schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "exact-threshold"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\tNA\t50.2\t1\n"
+        "S2\t118.3\t49.0\t1\n"
+        "S3\t117.1\t48.8\t0\n"
+        "S4\t116.0\t47.5\t1\n",
+        encoding="utf-8",
+    )
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "required_columns": ["sample_id", "PH", "EH", "CC"],
+                "numeric_columns": ["PH", "EH", "CC"],
+                "allowed_values": {"CC": [0, 1, "0", "1"]},
+                "missing_rate_thresholds": {"PH": 0.25},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    ph_summary = next(
+        row for row in file_summary["column_summary"] if row["column"] == "PH"
+    )
+    threshold_violations = (
+        detail_dir / "missing_rate_threshold_violations.tsv"
+    ).read_text(encoding="utf-8")
+
+    assert file_summary["issue_counts"]["missing_rate_threshold_violations"] == 0
+    assert ph_summary["missing_rate"] == 0.25
+    assert ph_summary["missing_rate_threshold"] == 0.25
+    assert ph_summary["exceeds_missing_rate_threshold"] is False
+    assert "PH" not in threshold_violations
+
+
+def test_directory_mode_aggregates_files(tmp_path: Path) -> None:
+    input_dir = tmp_path / "data"
+    batch_dir = input_dir / "batch"
+    schema_path = tmp_path / "schema.json"
+    sample_list_path = tmp_path / "genotype_ids.txt"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "batch"
+    report_path = output_root / "batch_report.md"
+    summary_path = output_root / "batch_summary.json"
+    detail_dir = output_root / "issues"
+
+    batch_dir.mkdir(parents=True)
+    (input_dir / "example.tsv").write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n"
+        "S1\t121.0\t49.0\t1\n",
+        encoding="utf-8",
+    )
+    (batch_dir / "example2.tsv").write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S3\t127.8\t54.0\t0\n"
+        "S6\t126.0\t53.8\t1\n",
+        encoding="utf-8",
+    )
+    write_schema(schema_path)
+    sample_list_path.write_text("S1\nS2\nS3\nS4\n", encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_dir),
+        "--schema",
+        str(schema_path),
+        "--sample-list",
+        str(sample_list_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    genotype_missing = (
+        detail_dir / "genotype_ids_missing_from_phenotype.tsv"
+    ).read_text(encoding="utf-8")
+
+    assert summary["files_processed"] == 2
+    assert {file_summary["source_file"] for file_summary in summary["files"]} == {
+        "example.tsv",
+        "batch/example2.tsv",
+    }
+    assert "source_file" in genotype_missing
+    assert "batch/example2.tsv" in genotype_missing
+
+
+def test_missing_required_columns_are_reported(tmp_path: Path) -> None:
+    input_path = tmp_path / "missing_column.tsv"
+    schema_path = tmp_path / "schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "missing-columns"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\n"
+        "S1\t120.5\t50.2\n",
+        encoding="utf-8",
+    )
+    write_schema(schema_path)
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    missing_columns = (
+        detail_dir / "missing_required_columns.tsv"
+    ).read_text(encoding="utf-8")
+
+    assert summary["files"][0]["missing_required_columns"] == ["CC"]
+    assert "CC" in missing_columns
+
+
+def test_bad_schema_path_returns_error(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-schema" / "report.md"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n",
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(tmp_path / "missing-schema.json"),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema file not found" in result.stderr
+
+
+def test_empty_directory_returns_error(tmp_path: Path) -> None:
+    input_dir = tmp_path / "empty"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "empty-dir" / "report.md"
+    input_dir.mkdir()
+
+    result = run_cli(
+        "--input",
+        str(input_dir),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "No CSV or TSV files found" in result.stderr
+
+
+def test_outputs_must_stay_under_reports(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n",
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--report-out",
+        str(tmp_path / "outside-report.md"),
+    )
+
+    assert result.returncode == 1
+    assert "Output path must stay under" in result.stderr
+
+    safe_report_path = ROOT / "reports" / "pytest" / tmp_path.name / "safe" / "report.md"
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--report-out",
+        str(safe_report_path),
+        "--summary-out",
+        str(tmp_path / "outside-summary.json"),
+    )
+
+    assert result.returncode == 1
+    assert "Output path must stay under" in result.stderr
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--report-out",
+        str(safe_report_path),
+        "--detail-dir",
+        str(tmp_path / "outside-issues"),
+    )
+
+    assert result.returncode == 1
+    assert "Output path must stay under" in result.stderr

@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Virtual env
+.venv/
+
+# Temp/runtime
+.tmp/
+.tmp_runtime/
+.pydeps/
+.skilldeps/
+
+# Generated reports
+reports/*.md
+reports/*.json
+reports/issues/
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/

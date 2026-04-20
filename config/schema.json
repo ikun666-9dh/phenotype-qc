@@ -1,0 +1,27 @@
+{
+  "id_column": "sample_id",
+  "required_columns": [
+    "sample_id",
+    "PH",
+    "EH",
+    "CC"
+  ],
+  "numeric_columns": [
+    "PH",
+    "EH",
+    "CC"
+  ],
+  "allowed_values": {
+    "CC": [
+      0,
+      1,
+      "0",
+      "1"
+    ]
+  },
+  "missing_rate_thresholds": {
+    "PH": 0.5,
+    "EH": 0.5,
+    "CC": 0.5
+  }
+}

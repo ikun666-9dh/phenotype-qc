@@ -1,0 +1,721 @@
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+
+DETAIL_FILES = {
+    "missing_required_columns": {
+        "filename": "missing_required_columns.tsv",
+        "columns": ["source_file", "column"],
+    },
+    "missing_values": {
+        "filename": "missing_values.tsv",
+        "columns": ["source_file", "column", "missing_count"],
+    },
+    "duplicate_sample_ids": {
+        "filename": "duplicate_sample_ids.tsv",
+        "columns": ["source_file", "sample_id", "duplicate_count"],
+    },
+    "non_numeric_values": {
+        "filename": "non_numeric_values.tsv",
+        "columns": ["source_file", "column", "row", "value"],
+    },
+    "invalid_allowed_values": {
+        "filename": "invalid_allowed_values.tsv",
+        "columns": ["source_file", "column", "row", "value"],
+    },
+    "missing_rate_threshold_violations": {
+        "filename": "missing_rate_threshold_violations.tsv",
+        "columns": [
+            "source_file",
+            "column",
+            "row_count",
+            "missing_count",
+            "missing_rate",
+            "missing_rate_threshold",
+        ],
+    },
+    "phenotype_ids_missing_from_genotype": {
+        "filename": "phenotype_ids_missing_from_genotype.tsv",
+        "columns": ["source_file", "sample_id"],
+    },
+    "genotype_ids_missing_from_phenotype": {
+        "filename": "genotype_ids_missing_from_phenotype.tsv",
+        "columns": ["source_file", "sample_id"],
+    },
+}
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Validate phenotype/sample tables and write report outputs."
+    )
+    parser.add_argument("--input", required=True, help="Path to a CSV/TSV file or a directory.")
+    parser.add_argument("--schema", help="Optional schema JSON path.")
+    parser.add_argument("--sample-list", help="Optional genotype sample list path.")
+    parser.add_argument("--report-out", help="Markdown report path.")
+    parser.add_argument("--summary-out", help="JSON summary path.")
+    parser.add_argument("--detail-dir", help="Directory for issue detail TSV files.")
+    parser.add_argument(
+        "--out",
+        dest="legacy_report_out",
+        help="Deprecated alias for --report-out.",
+    )
+    return parser.parse_args()
+
+
+def detect_delimiter(path: Path) -> str:
+    sample = path.read_text(encoding="utf-8-sig", errors="replace")[:4096]
+
+    try:
+        return csv.Sniffer().sniff(sample, delimiters=",\t").delimiter
+    except csv.Error:
+        first_line = sample.splitlines()[0] if sample else ""
+        return "\t" if first_line.count("\t") >= first_line.count(",") else ","
+
+
+def format_delimiter(delimiter: str) -> str:
+    return "tab" if delimiter == "\t" else "comma"
+
+
+def markdown_table(headers: list[str], rows: list[list[object]]) -> str:
+    def clean(value: object) -> str:
+        return str(value).replace("|", "\\|").replace("\n", " ")
+
+    lines = [
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join(["---"] * len(headers)) + " |",
+    ]
+    lines.extend("| " + " | ".join(clean(cell) for cell in row) + " |" for row in rows)
+    return "\n".join(lines)
+
+
+def normalize_allowed_value(value: object) -> str:
+    text = str(value).strip()
+
+    try:
+        number = float(text)
+    except ValueError:
+        return text
+
+    if number.is_integer():
+        return str(int(number))
+
+    return str(number)
+
+
+def normalize_sample_ids(series: pd.Series) -> list[str]:
+    sample_ids = series.dropna().map(lambda value: str(value).strip())
+    return [sample_id for sample_id in sample_ids if sample_id]
+
+
+def ensure_under_reports(path: Path) -> Path:
+    reports_root = (Path.cwd() / "reports").resolve()
+    resolved = path.resolve()
+
+    try:
+        resolved.relative_to(reports_root)
+    except ValueError as exc:
+        raise ValueError(f"Output path must stay under {reports_root}: {path}") from exc
+
+    return path
+
+
+def load_schema(path_text: str | None) -> dict[str, object]:
+    schema: dict[str, object] = {
+        "path": None,
+        "id_column": "sample_id",
+        "required_columns": [],
+        "numeric_columns": [],
+        "allowed_values": {},
+        "missing_rate_thresholds": {},
+    }
+
+    if not path_text:
+        return schema
+
+    path = Path(path_text)
+    if not path.exists():
+        raise ValueError(f"Schema file not found: {path}")
+    if not path.is_file():
+        raise ValueError(f"Schema path must be a file: {path}")
+
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid schema JSON in {path}: {exc}") from exc
+
+    if not isinstance(raw, dict):
+        raise ValueError(f"Schema must be a JSON object: {path}")
+
+    required_columns = raw.get("required_columns", [])
+    numeric_columns = raw.get("numeric_columns", [])
+    allowed_values = raw.get("allowed_values", {})
+    missing_rate_thresholds = raw.get("missing_rate_thresholds", {})
+
+    if not isinstance(required_columns, list) or not all(
+        isinstance(value, str) for value in required_columns
+    ):
+        raise ValueError("Schema field 'required_columns' must be a list of strings.")
+
+    if not isinstance(numeric_columns, list) or not all(
+        isinstance(value, str) for value in numeric_columns
+    ):
+        raise ValueError("Schema field 'numeric_columns' must be a list of strings.")
+
+    if not isinstance(allowed_values, dict) or not all(
+        isinstance(key, str) and isinstance(value, list) for key, value in allowed_values.items()
+    ):
+        raise ValueError("Schema field 'allowed_values' must be an object of lists.")
+
+    if not isinstance(missing_rate_thresholds, dict):
+        raise ValueError("Schema field 'missing_rate_thresholds' must be an object.")
+
+    for column, threshold in missing_rate_thresholds.items():
+        if not isinstance(column, str):
+            raise ValueError("Schema field 'missing_rate_thresholds' keys must be strings.")
+        if not isinstance(threshold, (int, float)):
+            raise ValueError(
+                "Schema field 'missing_rate_thresholds' values must be numbers between 0 and 1."
+            )
+        if threshold < 0 or threshold > 1:
+            raise ValueError(
+                "Schema field 'missing_rate_thresholds' values must be between 0 and 1."
+            )
+
+    id_column = raw.get("id_column", "sample_id")
+    if not isinstance(id_column, str) or not id_column.strip():
+        raise ValueError("Schema field 'id_column' must be a non-empty string.")
+
+    schema.update(
+        {
+            "path": str(path),
+            "id_column": id_column,
+            "required_columns": required_columns,
+            "numeric_columns": numeric_columns,
+            "allowed_values": allowed_values,
+            "missing_rate_thresholds": missing_rate_thresholds,
+        }
+    )
+    return schema
+
+
+def load_sample_list(path_text: str | None) -> tuple[str | None, set[str]]:
+    if not path_text:
+        return None, set()
+
+    path = Path(path_text)
+    if not path.exists():
+        raise ValueError(f"Sample list file not found: {path}")
+    if not path.is_file():
+        raise ValueError(f"Sample list path must be a file: {path}")
+
+    sample_ids = {
+        line.strip()
+        for line in path.read_text(encoding="utf-8-sig").splitlines()
+        if line.strip()
+    }
+    return str(path), sample_ids
+
+
+def collect_input_files(input_path: Path) -> list[Path]:
+    if not input_path.exists():
+        raise ValueError(f"Input path not found: {input_path}")
+
+    if input_path.is_file():
+        if input_path.suffix.lower() not in {".csv", ".tsv"}:
+            raise ValueError(f"Unsupported input file type: {input_path}")
+        return [input_path]
+
+    files = sorted(
+        path
+        for path in input_path.rglob("*")
+        if path.is_file() and path.suffix.lower() in {".csv", ".tsv"}
+    )
+
+    if not files:
+        raise ValueError(f"No CSV or TSV files found in directory: {input_path}")
+
+    return files
+
+
+def resolve_outputs(args: argparse.Namespace) -> tuple[Path, Path, Path, Path]:
+    report_text = args.report_out or args.legacy_report_out
+
+    if args.report_out and args.legacy_report_out and args.report_out != args.legacy_report_out:
+        raise ValueError("Use either --report-out or --out, not both with different values.")
+
+    if not report_text:
+        raise ValueError("Provide --report-out, or use the legacy --out alias.")
+
+    report_out = ensure_under_reports(Path(report_text))
+    summary_out = ensure_under_reports(
+        Path(args.summary_out) if args.summary_out else report_out.with_suffix(".json")
+    )
+    column_summary_out = ensure_under_reports(
+        summary_out.with_name(f"{summary_out.stem}_columns.tsv")
+    )
+    detail_dir = ensure_under_reports(
+        Path(args.detail_dir) if args.detail_dir else report_out.parent / "issues"
+    )
+    return report_out, summary_out, column_summary_out, detail_dir
+
+
+def source_label(path: Path, input_path: Path) -> str:
+    if input_path.is_dir():
+        return path.relative_to(input_path).as_posix()
+    return path.name
+
+
+def read_table(path: Path) -> tuple[str, pd.DataFrame]:
+    delimiter = detect_delimiter(path)
+    return delimiter, pd.read_csv(path, sep=delimiter)
+
+
+def build_column_summary(
+    source_file: str,
+    df: pd.DataFrame,
+    missing_rate_thresholds: dict[str, float],
+) -> list[dict[str, object]]:
+    row_count = int(len(df))
+    rows: list[dict[str, object]] = []
+
+    for column, missing_count in df.isna().sum().items():
+        missing_rate = 0.0 if row_count == 0 else round(int(missing_count) / row_count, 6)
+        threshold = missing_rate_thresholds.get(column)
+        rows.append(
+            {
+                "source_file": source_file,
+                "column": column,
+                "row_count": row_count,
+                "missing_count": int(missing_count),
+                "missing_rate": missing_rate,
+                "missing_rate_threshold": "" if threshold is None else float(threshold),
+                "exceeds_missing_rate_threshold": bool(
+                    threshold is not None and missing_rate > float(threshold)
+                ),
+            }
+        )
+
+    return rows
+
+
+def validate_file(
+    path: Path,
+    input_path: Path,
+    schema: dict[str, object],
+    genotype_ids: set[str],
+) -> dict[str, object]:
+    delimiter, df = read_table(path)
+    source_file = source_label(path, input_path)
+    id_column = str(schema["id_column"])
+    required_columns = list(schema["required_columns"])
+    numeric_columns = list(schema["numeric_columns"]) or [
+        column for column in df.columns if column != id_column
+    ]
+    allowed_values = dict(schema["allowed_values"])
+    missing_rate_thresholds = {
+        str(column): float(threshold)
+        for column, threshold in dict(schema["missing_rate_thresholds"]).items()
+    }
+
+    details = {name: [] for name in DETAIL_FILES}
+    missing_required_columns = [column for column in required_columns if column not in df.columns]
+
+    for column in missing_required_columns:
+        details["missing_required_columns"].append(
+            {"source_file": source_file, "column": column}
+        )
+
+    missing_values_by_column = {column: int(count) for column, count in df.isna().sum().items()}
+    for column, count in missing_values_by_column.items():
+        if count:
+            details["missing_values"].append(
+                {"source_file": source_file, "column": column, "missing_count": int(count)}
+            )
+
+    column_summary = build_column_summary(source_file, df, missing_rate_thresholds)
+    for row in column_summary:
+        if row["exceeds_missing_rate_threshold"]:
+            details["missing_rate_threshold_violations"].append(
+                {
+                    "source_file": row["source_file"],
+                    "column": row["column"],
+                    "row_count": row["row_count"],
+                    "missing_count": row["missing_count"],
+                    "missing_rate": row["missing_rate"],
+                    "missing_rate_threshold": row["missing_rate_threshold"],
+                }
+            )
+
+    phenotype_ids: set[str] = set()
+
+    if id_column in df.columns:
+        sample_ids = normalize_sample_ids(df[id_column])
+        phenotype_ids = set(sample_ids)
+        duplicate_counts = pd.Series(sample_ids).value_counts()
+        duplicate_counts = duplicate_counts[duplicate_counts > 1].sort_index()
+
+        for sample_id, count in duplicate_counts.items():
+            details["duplicate_sample_ids"].append(
+                {
+                    "source_file": source_file,
+                    "sample_id": sample_id,
+                    "duplicate_count": int(count),
+                }
+            )
+
+        if genotype_ids:
+            for sample_id in sorted(phenotype_ids - genotype_ids):
+                details["phenotype_ids_missing_from_genotype"].append(
+                    {"source_file": source_file, "sample_id": sample_id}
+                )
+
+            for sample_id in sorted(genotype_ids - phenotype_ids):
+                details["genotype_ids_missing_from_phenotype"].append(
+                    {"source_file": source_file, "sample_id": sample_id}
+                )
+
+    for column in numeric_columns:
+        if column not in df.columns:
+            continue
+
+        invalid_mask = df[column].notna() & pd.to_numeric(df[column], errors="coerce").isna()
+        for index, value in df.loc[invalid_mask, column].items():
+            details["non_numeric_values"].append(
+                {
+                    "source_file": source_file,
+                    "column": column,
+                    "row": int(index) + 1,
+                    "value": value,
+                }
+            )
+
+    for column, raw_values in allowed_values.items():
+        if column not in df.columns:
+            continue
+
+        allowed = {normalize_allowed_value(value) for value in raw_values}
+        invalid_mask = df[column].notna() & ~df[column].map(normalize_allowed_value).isin(allowed)
+
+        for index, value in df.loc[invalid_mask, column].items():
+            details["invalid_allowed_values"].append(
+                {
+                    "source_file": source_file,
+                    "column": column,
+                    "row": int(index) + 1,
+                    "value": value,
+                }
+            )
+
+    issue_counts = {
+        "missing_required_columns": len(details["missing_required_columns"]),
+        "missing_values": sum(missing_values_by_column.values()),
+        "duplicate_sample_ids": sum(
+            row["duplicate_count"] for row in details["duplicate_sample_ids"]
+        ),
+        "non_numeric_values": len(details["non_numeric_values"]),
+        "invalid_allowed_values": len(details["invalid_allowed_values"]),
+        "missing_rate_threshold_violations": len(details["missing_rate_threshold_violations"]),
+        "phenotype_ids_missing_from_genotype": len(
+            details["phenotype_ids_missing_from_genotype"]
+        ),
+        "genotype_ids_missing_from_phenotype": len(
+            details["genotype_ids_missing_from_phenotype"]
+        ),
+    }
+
+    return {
+        "source_file": source_file,
+        "delimiter": format_delimiter(delimiter),
+        "row_count": int(len(df)),
+        "column_count": int(len(df.columns)),
+        "missing_required_columns": missing_required_columns,
+        "missing_values_by_column": missing_values_by_column,
+        "column_summary": column_summary,
+        "issue_counts": issue_counts,
+        "details": details,
+    }
+
+
+def build_summary(
+    input_path: Path,
+    schema_path: str | None,
+    sample_list_path: str | None,
+    results: list[dict[str, object]],
+) -> tuple[
+    dict[str, object],
+    dict[str, list[dict[str, object]]],
+    list[dict[str, object]],
+]:
+    detail_rows = {name: [] for name in DETAIL_FILES}
+    column_summary_rows: list[dict[str, object]] = []
+    total_issue_counts = {name: 0 for name in DETAIL_FILES}
+
+    for result in results:
+        column_summary_rows.extend(list(result["column_summary"]))
+        for name in DETAIL_FILES:
+            rows = list(result["details"][name])
+            detail_rows[name].extend(rows)
+            if name == "duplicate_sample_ids":
+                total_issue_counts[name] += sum(row["duplicate_count"] for row in rows)
+            elif name == "missing_values":
+                total_issue_counts[name] += sum(row["missing_count"] for row in rows)
+            else:
+                total_issue_counts[name] += len(rows)
+
+    summary = {
+        "input": str(input_path),
+        "schema": schema_path,
+        "sample_list": sample_list_path,
+        "files_processed": len(results),
+        "totals": {
+            "row_count": sum(int(result["row_count"]) for result in results),
+            "issue_counts": total_issue_counts,
+        },
+        "files": [
+            {
+                "source_file": result["source_file"],
+                "delimiter": result["delimiter"],
+                "row_count": result["row_count"],
+                "column_count": result["column_count"],
+                "missing_required_columns": result["missing_required_columns"],
+                "missing_values_by_column": result["missing_values_by_column"],
+                "column_summary": [
+                    {
+                        **row,
+                        "missing_rate_threshold": (
+                            None
+                            if row["missing_rate_threshold"] == ""
+                            else row["missing_rate_threshold"]
+                        ),
+                    }
+                    for row in result["column_summary"]
+                ],
+                "issue_counts": result["issue_counts"],
+            }
+            for result in results
+        ],
+    }
+    return summary, detail_rows, column_summary_rows
+
+
+def build_report(
+    input_path: Path,
+    schema_path: str | None,
+    sample_list_path: str | None,
+    results: list[dict[str, object]],
+    summary: dict[str, object],
+    detail_dir: Path,
+) -> str:
+    total_issue_counts = summary["totals"]["issue_counts"]
+    issue_rows = [
+        ["Missing required columns", total_issue_counts["missing_required_columns"]],
+        ["Missing values", total_issue_counts["missing_values"]],
+        ["Duplicate sample IDs", total_issue_counts["duplicate_sample_ids"]],
+        ["Non-numeric values", total_issue_counts["non_numeric_values"]],
+        ["Invalid allowed values", total_issue_counts["invalid_allowed_values"]],
+        [
+            "Missing-rate threshold violations",
+            total_issue_counts["missing_rate_threshold_violations"],
+        ],
+        [
+            "Phenotype IDs missing from genotype list",
+            total_issue_counts["phenotype_ids_missing_from_genotype"],
+        ],
+        [
+            "Genotype IDs missing from phenotype file",
+            total_issue_counts["genotype_ids_missing_from_phenotype"],
+        ],
+    ]
+
+    lines = [
+        "# Phenotype QC Report",
+        "",
+        f"- Input path: `{input_path}`",
+        f"- Files processed: `{summary['files_processed']}`",
+        f"- Schema: `{schema_path or 'none'}`",
+        f"- Sample list: `{sample_list_path or 'none'}`",
+        f"- Summary JSON: `{summary.get('summary_path', '')}`",
+        f"- Column summary TSV: `{summary.get('column_summary_path', '')}`",
+        f"- Detail directory: `{detail_dir}`",
+        "",
+        "## Overall Issue Summary",
+        "",
+        markdown_table(["Issue", "Count"], issue_rows),
+        "",
+        "## Files",
+        "",
+    ]
+
+    for result in results:
+        issue_counts = result["issue_counts"]
+        lines.extend(
+            [
+                f"### `{result['source_file']}`",
+                "",
+                f"- Delimiter: `{result['delimiter']}`",
+                f"- Row count: `{result['row_count']}`",
+                f"- Column count: `{result['column_count']}`",
+                "",
+                "#### Issue Counts",
+                "",
+                markdown_table(
+                    ["Issue", "Count"],
+                    [
+                        ["Missing required columns", issue_counts["missing_required_columns"]],
+                        ["Missing values", issue_counts["missing_values"]],
+                        ["Duplicate sample IDs", issue_counts["duplicate_sample_ids"]],
+                        ["Non-numeric values", issue_counts["non_numeric_values"]],
+                        ["Invalid allowed values", issue_counts["invalid_allowed_values"]],
+                        [
+                            "Missing-rate threshold violations",
+                            issue_counts["missing_rate_threshold_violations"],
+                        ],
+                        [
+                            "Phenotype IDs missing from genotype list",
+                            issue_counts["phenotype_ids_missing_from_genotype"],
+                        ],
+                        [
+                            "Genotype IDs missing from phenotype file",
+                            issue_counts["genotype_ids_missing_from_phenotype"],
+                        ],
+                    ],
+                ),
+                "",
+            ]
+        )
+
+        if result["missing_required_columns"]:
+            lines.append(
+                "- Missing required columns: "
+                + ", ".join(f"`{column}`" for column in result["missing_required_columns"])
+            )
+            lines.append("")
+
+        if result["details"]["missing_rate_threshold_violations"]:
+            lines.append(
+                "- Missing-rate threshold violations: "
+                + ", ".join(
+                    f"`{row['column']}` ({row['missing_rate']:.3f} > {row['missing_rate_threshold']:.3f})"
+                    for row in result["details"]["missing_rate_threshold_violations"]
+                )
+            )
+            lines.append("")
+
+        lines.extend(
+            [
+                "#### Missingness by Column",
+                "",
+                markdown_table(
+                    [
+                        "Column",
+                        "Missing values",
+                        "Missing rate",
+                        "Threshold",
+                        "Exceeds threshold",
+                    ],
+                    [
+                        [
+                            row["column"],
+                            row["missing_count"],
+                            f"{row['missing_rate']:.3f}",
+                            (
+                                ""
+                                if row["missing_rate_threshold"] == ""
+                                else f"{float(row['missing_rate_threshold']):.3f}"
+                            ),
+                            "yes" if row["exceeds_missing_rate_threshold"] else "no",
+                        ]
+                        for row in result["column_summary"]
+                    ],
+                ),
+                "",
+            ]
+        )
+
+    return "\n".join(lines)
+
+
+def write_summary_json(path: Path, summary: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+
+def write_detail_tables(detail_dir: Path, detail_rows: dict[str, list[dict[str, object]]]) -> None:
+    detail_dir.mkdir(parents=True, exist_ok=True)
+
+    for name, spec in DETAIL_FILES.items():
+        table = pd.DataFrame(detail_rows[name], columns=spec["columns"])
+        table.to_csv(detail_dir / spec["filename"], sep="\t", index=False)
+
+
+def write_column_summary(path: Path, rows: list[dict[str, object]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    columns = [
+        "source_file",
+        "column",
+        "row_count",
+        "missing_count",
+        "missing_rate",
+        "missing_rate_threshold",
+        "exceeds_missing_rate_threshold",
+    ]
+    table = pd.DataFrame(rows, columns=columns)
+    table.to_csv(path, sep="\t", index=False)
+
+
+def main() -> int:
+    args = parse_args()
+    input_path = Path(args.input)
+
+    try:
+        report_out, summary_out, column_summary_out, detail_dir = resolve_outputs(args)
+        schema = load_schema(args.schema)
+        sample_list_path, genotype_ids = load_sample_list(args.sample_list)
+        input_files = collect_input_files(input_path)
+        results = [
+            validate_file(path, input_path, schema, genotype_ids)
+            for path in input_files
+        ]
+        summary, detail_rows, column_summary_rows = build_summary(
+            input_path,
+            schema["path"],
+            sample_list_path,
+            results,
+        )
+        summary["summary_path"] = str(summary_out)
+        summary["column_summary_path"] = str(column_summary_out)
+        report = build_report(
+            input_path,
+            summary["schema"],
+            summary["sample_list"],
+            results,
+            summary,
+            detail_dir,
+        )
+
+        report_out.parent.mkdir(parents=True, exist_ok=True)
+        report_out.write_text(report, encoding="utf-8")
+        write_summary_json(summary_out, summary)
+        write_column_summary(column_summary_out, column_summary_rows)
+        write_detail_tables(detail_dir, detail_rows)
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Wrote report to {report_out}")
+    print(f"Wrote summary to {summary_out}")
+    print(f"Wrote column summary to {column_summary_out}")
+    print(f"Wrote detail files to {detail_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
