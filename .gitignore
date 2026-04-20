@@ -5,6 +5,7 @@ __pycache__/
 
 # Virtual env
 .venv/
+.venv_broken/
 
 # Temp/runtime
 .tmp/
@@ -13,11 +14,10 @@ __pycache__/
 .skilldeps/
 
 # Generated reports
-reports/*.md
-reports/*.json
-reports/issues/
+reports/*
+!reports/.gitkeep
 
 # OS/editor
-.DS_Store
 Thumbs.db
+.DS_Store
 .vscode/
