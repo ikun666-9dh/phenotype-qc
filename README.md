@@ -91,6 +91,7 @@ The checks include:
 - duplicate sample IDs
 - duplicate values in non-ID columns when `column_rules.<column>.unique` is enabled
 - non-numeric values in numeric columns
+- out-of-range values in numeric columns when `column_rules.<column>.min` or `max` is enabled
 - invalid allowed values
 - missing-rate threshold violations for trait columns defined in the schema
 - phenotype IDs missing from the genotype list
@@ -171,6 +172,8 @@ rule objects. Each rule object can include:
 - `missing_rate_threshold`: number in the range `0` to `1`
 - `allow_empty_string`: boolean
 - `unique`: boolean
+- `min`: number
+- `max`: number
 
 Example:
 
@@ -248,6 +251,15 @@ same column also do not participate. Setting `column_rules.<id_column>.unique`
 to `true` is rejected, because the active `id_column` already has built-in
 duplicate checking. When it is absent or `false`, the existing ID duplicate
 behavior stays unchanged.
+
+`min` and `max` are also supported only inside `column_rules`. They can be used
+independently, and only when both are present does the schema require
+`min <= max`. In this version they only apply to numeric columns. Present
+numeric values below `min` or above `max` are recorded as QC findings under the
+`out_of_range_values` category. Missing values do not participate, literal
+empty fields already excluded by `allow_empty_string: true` for that same
+column do not participate, equality to the configured bound is allowed, and
+non-numeric present values stay only in `non_numeric_values`.
 
 If the schema JSON is malformed or any schema field has the wrong shape, the
 CLI exits before reading input tables or writing outputs and prints a clear

@@ -344,6 +344,351 @@ def test_unique_column_rule_reports_duplicate_values_and_returns_two(tmp_path: P
     assert "\t2\n" in duplicate_column_values or duplicate_column_values.endswith("\t2")
 
 
+def test_min_max_column_rule_allows_values_equal_to_bounds(tmp_path: Path) -> None:
+    input_path = tmp_path / "range_equal_bounds.tsv"
+    schema_path = tmp_path / "range_equal_bounds_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "range-equal-bounds"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t10\t50.2\t1\n"
+        "S2\t15\t49.0\t0\n"
+        "S3\t20\t48.8\t1\n",
+        encoding="utf-8",
+    )
+    schema = build_column_rules_schema()
+    schema["column_rules"]["PH"]["min"] = 10  # type: ignore[index]
+    schema["column_rules"]["PH"]["max"] = 20  # type: ignore[index]
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    out_of_range_values = (
+        detail_dir / "out_of_range_values.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+
+    assert file_summary["issue_counts"]["out_of_range_values"] == 0
+    assert summary["totals"]["issue_counts"]["out_of_range_values"] == 0
+    assert len(out_of_range_values) == 1
+
+
+def test_min_only_column_rule_reports_values_below_bound(tmp_path: Path) -> None:
+    input_path = tmp_path / "range_min_only.tsv"
+    schema_path = tmp_path / "range_min_only_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "range-min-only"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t9\t50.2\t1\n"
+        "S2\t10\t49.0\t0\n",
+        encoding="utf-8",
+    )
+    schema = build_column_rules_schema()
+    schema["column_rules"]["PH"]["min"] = 10  # type: ignore[index]
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 2, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    out_of_range_values = (
+        detail_dir / "out_of_range_values.tsv"
+    ).read_text(encoding="utf-8").splitlines()
+    parts = out_of_range_values[1].split("\t")
+
+    assert out_of_range_values[0] == "source_file\tcolumn\trow\tvalue\tmin\tmax"
+    assert file_summary["issue_counts"]["out_of_range_values"] == 1
+    assert summary["totals"]["issue_counts"]["out_of_range_values"] == 1
+    assert parts[0] == "range_min_only.tsv"
+    assert parts[1] == "PH"
+    assert parts[2] == "1"
+    assert parts[3].startswith("9")
+    assert parts[4] == "10.0"
+    assert parts[5] == ""
+
+
+def test_max_only_column_rule_reports_values_above_bound(tmp_path: Path) -> None:
+    input_path = tmp_path / "range_max_only.tsv"
+    schema_path = tmp_path / "range_max_only_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "range-max-only"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t10\t50.2\t1\n"
+        "S2\t21\t49.0\t0\n",
+        encoding="utf-8",
+    )
+    schema = build_column_rules_schema()
+    schema["column_rules"]["PH"]["max"] = 20  # type: ignore[index]
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 2, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    out_of_range_values = (
+        detail_dir / "out_of_range_values.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+    parts = out_of_range_values[1].split("\t")
+
+    assert out_of_range_values[0] == "source_file\tcolumn\trow\tvalue\tmin\tmax"
+    assert file_summary["issue_counts"]["out_of_range_values"] == 1
+    assert summary["totals"]["issue_counts"]["out_of_range_values"] == 1
+    assert parts[0] == "range_max_only.tsv"
+    assert parts[1] == "PH"
+    assert parts[2] == "2"
+    assert parts[3].startswith("21")
+    assert parts[4] == ""
+    assert parts[5] == "20.0"
+
+
+def test_out_of_range_values_ignore_missing_values(tmp_path: Path) -> None:
+    input_path = tmp_path / "range_missing_values.tsv"
+    schema_path = tmp_path / "range_missing_values_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "range-missing-values"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t\t50.2\t1\n"
+        "S2\t12\t49.0\t0\n",
+        encoding="utf-8",
+    )
+    schema = build_column_rules_schema()
+    schema["column_rules"]["PH"]["min"] = 10  # type: ignore[index]
+    schema["column_rules"]["PH"]["max"] = 20  # type: ignore[index]
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 2, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    out_of_range_values = (
+        detail_dir / "out_of_range_values.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+
+    assert file_summary["issue_counts"]["missing_values"] == 1
+    assert file_summary["issue_counts"]["out_of_range_values"] == 0
+    assert len(out_of_range_values) == 1
+
+
+def test_out_of_range_values_ignore_allow_empty_string_blanks(tmp_path: Path) -> None:
+    input_path = tmp_path / "range_allow_empty_string.tsv"
+    schema_path = tmp_path / "range_allow_empty_string_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "range-allow-empty-string"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t\t50.2\t1\n"
+        "S2\t12\t49.0\t0\n",
+        encoding="utf-8",
+    )
+    schema = build_column_rules_schema()
+    schema["column_rules"]["PH"]["allow_empty_string"] = True  # type: ignore[index]
+    schema["column_rules"]["PH"]["min"] = 10  # type: ignore[index]
+    schema["column_rules"]["PH"]["max"] = 20  # type: ignore[index]
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    out_of_range_values = (
+        detail_dir / "out_of_range_values.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+
+    assert file_summary["issue_counts"]["missing_values"] == 0
+    assert file_summary["issue_counts"]["out_of_range_values"] == 0
+    assert len(out_of_range_values) == 1
+
+
+def test_absent_column_with_min_max_does_not_create_out_of_range_values(tmp_path: Path) -> None:
+    input_path = tmp_path / "range_absent_column.tsv"
+    schema_path = tmp_path / "range_absent_column_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "range-absent-column"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t12\t50.2\t1\n"
+        "S2\t15\t49.0\t0\n",
+        encoding="utf-8",
+    )
+    schema = build_column_rules_schema()
+    schema["column_rules"]["ZZ"] = {  # type: ignore[index]
+        "numeric": True,
+        "min": 0,
+        "max": 1,
+    }
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    out_of_range_values = (
+        detail_dir / "out_of_range_values.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+
+    assert file_summary["missing_required_columns"] == []
+    assert file_summary["issue_counts"]["out_of_range_values"] == 0
+    assert summary["totals"]["issue_counts"]["out_of_range_values"] == 0
+    assert len(out_of_range_values) == 1
+
+
+def test_out_of_range_values_skip_non_numeric_present_values(tmp_path: Path) -> None:
+    input_path = tmp_path / "range_non_numeric.tsv"
+    schema_path = tmp_path / "range_non_numeric_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "range-non-numeric"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\tbad\t50.2\t1\n"
+        "S2\t25\t49.0\t0\n",
+        encoding="utf-8",
+    )
+    schema = build_column_rules_schema()
+    schema["column_rules"]["PH"]["min"] = 10  # type: ignore[index]
+    schema["column_rules"]["PH"]["max"] = 20  # type: ignore[index]
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 2, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    non_numeric_values = (
+        detail_dir / "non_numeric_values.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+    out_of_range_values = (
+        detail_dir / "out_of_range_values.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+    non_numeric_parts = non_numeric_values[1].split("\t")
+    out_of_range_parts = out_of_range_values[1].split("\t")
+
+    assert file_summary["issue_counts"]["non_numeric_values"] == 1
+    assert file_summary["issue_counts"]["out_of_range_values"] == 1
+    assert len(non_numeric_values) == 2
+    assert len(out_of_range_values) == 2
+    assert non_numeric_parts[1] == "PH"
+    assert non_numeric_parts[2] == "1"
+    assert non_numeric_parts[3] == "bad"
+    assert out_of_range_parts[1] == "PH"
+    assert out_of_range_parts[2] == "2"
+    assert out_of_range_parts[3].startswith("25")
+
+
 def test_allow_empty_string_true_treats_blank_as_present(tmp_path: Path) -> None:
     input_path = tmp_path / "allow_empty_string.tsv"
     schema_path = tmp_path / "allow_empty_string_schema.json"
@@ -1144,6 +1489,102 @@ def test_schema_rejects_non_boolean_unique_column_rule(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert "Schema field 'column_rules.PH.unique' must be a boolean." in result.stderr
+
+
+def test_schema_rejects_boolean_min_column_rule(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-min-bool" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "column_rules": {
+                    "PH": {"min": True},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert (
+        "Schema field 'column_rules.PH.min' must be a finite number, not a boolean."
+        in result.stderr
+    )
+
+
+def test_schema_rejects_non_numeric_max_column_rule(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-max-type" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "column_rules": {
+                    "PH": {"max": "high"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema field 'column_rules.PH.max' must be a finite number." in result.stderr
+
+
+def test_schema_rejects_column_rule_min_greater_than_max(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-range-order" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "column_rules": {
+                    "PH": {"min": 10, "max": 5},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema field 'column_rules.PH' must satisfy min <= max." in result.stderr
 
 
 def test_schema_rejects_unique_on_active_id_column(tmp_path: Path) -> None:

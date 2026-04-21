@@ -31,6 +31,11 @@ DETAIL_FILES = {
         "columns": ["source_file", "column", "value", "duplicate_count"],
         "sort_by": ["source_file", "column"],
     },
+    "out_of_range_values": {
+        "filename": "out_of_range_values.tsv",
+        "columns": ["source_file", "column", "row", "value", "min", "max"],
+        "sort_by": ["source_file", "column", "row"],
+    },
     "non_numeric_values": {
         "filename": "non_numeric_values.tsv",
         "columns": ["source_file", "column", "row", "value"],
@@ -72,6 +77,8 @@ COLUMN_RULE_KEYS = {
     "missing_rate_threshold",
     "allow_empty_string",
     "unique",
+    "min",
+    "max",
 }
 
 EXIT_SUCCESS = 0
@@ -237,6 +244,19 @@ def validate_boolean_field(field_name: str, value: object) -> bool:
     return value
 
 
+def validate_finite_number_field(field_name: str, value: object) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"Schema field '{field_name}' must be a finite number, not a boolean.")
+    if not isinstance(value, (int, float)):
+        raise ValueError(f"Schema field '{field_name}' must be a finite number.")
+
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"Schema field '{field_name}' must be a finite number.")
+
+    return number
+
+
 def validate_column_rules(value: object) -> dict[str, dict[str, object]]:
     if not isinstance(value, dict):
         raise ValueError(
@@ -295,6 +315,18 @@ def validate_column_rules(value: object) -> dict[str, dict[str, object]]:
                 f"column_rules.{column}.unique",
                 raw_rule["unique"],
             )
+        if "min" in raw_rule:
+            rule["min"] = validate_finite_number_field(
+                f"column_rules.{column}.min",
+                raw_rule["min"],
+            )
+        if "max" in raw_rule:
+            rule["max"] = validate_finite_number_field(
+                f"column_rules.{column}.max",
+                raw_rule["max"],
+            )
+        if "min" in rule and "max" in rule and float(rule["min"]) > float(rule["max"]):
+            raise ValueError(f"Schema field 'column_rules.{column}' must satisfy min <= max.")
 
         column_rules[column] = rule
 
@@ -339,6 +371,8 @@ def build_effective_column_rules(
             "missing_rate_threshold": missing_rate_thresholds.get(column),
             "allow_empty_string": False,
             "unique": False,
+            "min": None,
+            "max": None,
         }
 
         if column in numeric_columns:
@@ -738,6 +772,46 @@ def validate_file(
             )
 
     for column, rule in column_rules.items():
+        range_min = rule["min"]
+        range_max = rule["max"]
+        if (
+            column not in df.columns
+            or not bool(rule["numeric"])
+            or (range_min is None and range_max is None)
+        ):
+            continue
+
+        allowed_blank_mask = allowed_blank_mask_for_column(
+            column,
+            df.index,
+            allowed_blank_masks,
+        )
+        numeric_values = pd.to_numeric(df[column], errors="coerce")
+        present_numeric_mask = (
+            df[column].notna()
+            & ~allowed_blank_mask
+            & numeric_values.notna()
+        )
+        out_of_range_mask = pd.Series(False, index=df.index, dtype="bool")
+
+        if range_min is not None:
+            out_of_range_mask |= present_numeric_mask & (numeric_values < float(range_min))
+        if range_max is not None:
+            out_of_range_mask |= present_numeric_mask & (numeric_values > float(range_max))
+
+        for index, value in df.loc[out_of_range_mask, column].items():
+            details["out_of_range_values"].append(
+                {
+                    "source_file": source_file,
+                    "column": column,
+                    "row": int(index) + 1,
+                    "value": value,
+                    "min": "" if range_min is None else float(range_min),
+                    "max": "" if range_max is None else float(range_max),
+                }
+            )
+
+    for column, rule in column_rules.items():
         raw_values = rule["allowed_values"]
         if column not in df.columns or raw_values is None:
             continue
@@ -774,6 +848,7 @@ def validate_file(
             row["duplicate_count"] for row in details["duplicate_column_values"]
         ),
         "non_numeric_values": len(details["non_numeric_values"]),
+        "out_of_range_values": len(details["out_of_range_values"]),
         "invalid_allowed_values": len(details["invalid_allowed_values"]),
         "missing_rate_threshold_violations": len(details["missing_rate_threshold_violations"]),
         "phenotype_ids_missing_from_genotype": len(
@@ -877,6 +952,7 @@ def build_report(
         ["Duplicate sample IDs", total_issue_counts["duplicate_sample_ids"]],
         ["Duplicate column values", total_issue_counts["duplicate_column_values"]],
         ["Non-numeric values", total_issue_counts["non_numeric_values"]],
+        ["Out-of-range values", total_issue_counts["out_of_range_values"]],
         ["Invalid allowed values", total_issue_counts["invalid_allowed_values"]],
         [
             "Missing-rate threshold violations",
@@ -931,6 +1007,7 @@ def build_report(
                         ["Duplicate sample IDs", issue_counts["duplicate_sample_ids"]],
                         ["Duplicate column values", issue_counts["duplicate_column_values"]],
                         ["Non-numeric values", issue_counts["non_numeric_values"]],
+                        ["Out-of-range values", issue_counts["out_of_range_values"]],
                         ["Invalid allowed values", issue_counts["invalid_allowed_values"]],
                         [
                             "Missing-rate threshold violations",
