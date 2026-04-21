@@ -214,6 +214,32 @@ def test_schema_rejects_non_numeric_threshold_value(tmp_path: Path) -> None:
     )
 
 
+def test_schema_rejects_nan_threshold_value(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-threshold-nan" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        '{"id_column": "sample_id", "missing_rate_thresholds": {"PH": NaN}}',
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Invalid schema JSON in" in result.stderr
+    assert "unsupported JSON constant 'NaN'" in result.stderr
+    assert not report_path.exists()
+
+
 def test_schema_rejects_threshold_outside_zero_to_one_range(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
@@ -241,6 +267,34 @@ def test_schema_rejects_threshold_outside_zero_to_one_range(tmp_path: Path) -> N
 
     assert result.returncode == 1
     assert "Schema field 'missing_rate_thresholds' values must be between 0 and 1." in result.stderr
+
+
+def test_schema_rejects_non_finite_numeric_threshold_value(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-threshold-non-finite" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        '{"id_column": "sample_id", "missing_rate_thresholds": {"PH": 1e9999}}',
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert (
+        "Schema field 'missing_rate_thresholds' values must be finite numbers between 0 and 1."
+        in result.stderr
+    )
+    assert not report_path.exists()
 
 
 def test_schema_rejects_threshold_below_zero(tmp_path: Path) -> None:
@@ -438,6 +492,7 @@ def test_schema_rejects_malformed_json(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert "Invalid schema JSON in" in result.stderr
+    assert not report_path.exists()
 
 
 def test_schema_rejects_non_object_root(tmp_path: Path) -> None:

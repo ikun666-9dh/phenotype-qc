@@ -1,0 +1,13 @@
+{
+    "id_column": "sample_id",
+    "required_columns": [
+        "sample_id",
+        "PH"
+    ],
+    "numeric_columns": [
+        "PH"
+    ],
+    "missing_rate_thresholds": {
+        "PH": "0.2"
+    }
+}

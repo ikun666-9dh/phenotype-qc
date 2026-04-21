@@ -113,7 +113,7 @@ The schema file must be a JSON object. When present, the CLI expects:
 - `allowed_values` to be an object that maps column names to lists of allowed values
 - `missing_rate_thresholds` to be an object that maps column names to numeric thresholds in the range `0` to `1`
 
-If the schema JSON is malformed or any schema field has the wrong shape, the CLI exits before processing input files and prints a clear `Error:` message to stderr.
+If the schema JSON is malformed or any schema field has the wrong shape, the CLI exits before reading input tables or writing outputs and prints a clear `Error:` message to stderr. Non-standard JSON constants such as `NaN` and `Infinity` are rejected.
 
 The schema JSON can also define per-column missing-rate thresholds:
 

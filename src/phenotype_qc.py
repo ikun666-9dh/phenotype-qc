@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -187,6 +188,11 @@ def validate_missing_rate_thresholds(value: object) -> dict[str, int | float]:
                 "Schema field 'missing_rate_thresholds' values must be numbers between 0 "
                 f"and 1. Invalid entry for '{column}': {threshold!r}."
             )
+        if not math.isfinite(float(threshold)):
+            raise ValueError(
+                "Schema field 'missing_rate_thresholds' values must be finite numbers "
+                f"between 0 and 1. Invalid entry for '{column}': {threshold!r}."
+            )
         if threshold < 0 or threshold > 1:
             raise ValueError(
                 "Schema field 'missing_rate_thresholds' values must be between 0 and 1. "
@@ -194,6 +200,10 @@ def validate_missing_rate_thresholds(value: object) -> dict[str, int | float]:
             )
 
     return value
+
+
+def reject_non_standard_json_constant(constant: str) -> None:
+    raise ValueError(f"unsupported JSON constant {constant!r}")
 
 
 def load_schema(path_text: str | None) -> dict[str, object]:
@@ -216,8 +226,13 @@ def load_schema(path_text: str | None) -> dict[str, object]:
         raise ValueError(f"Schema path must be a file: {path}")
 
     try:
-        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+        raw = json.loads(
+            path.read_text(encoding="utf-8-sig"),
+            parse_constant=reject_non_standard_json_constant,
+        )
     except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid schema JSON in {path}: {exc}") from exc
+    except ValueError as exc:
         raise ValueError(f"Invalid schema JSON in {path}: {exc}") from exc
 
     if not isinstance(raw, dict):
@@ -732,8 +747,8 @@ def main() -> int:
     input_path = Path(args.input)
 
     try:
-        report_out, summary_out, column_summary_out, detail_dir = resolve_outputs(args)
         schema = load_schema(args.schema)
+        report_out, summary_out, column_summary_out, detail_dir = resolve_outputs(args)
         sample_list_path, genotype_ids = load_sample_list(args.sample_list)
         input_files = collect_input_files(input_path)
         results = [
