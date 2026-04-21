@@ -128,10 +128,11 @@ On successful runs, `summary.json` mirrors this with top-level
 The schema file must be a JSON object. When present, the CLI supports both the
 legacy top-level fields and the optional `column_rules` form.
 
-The repository includes one checked-in example for each style:
+The repository includes these checked-in example schemas:
 
 - `config/schema.json` shows the legacy schema form
 - `config/schema_column_rules.json` shows the `column_rules` schema form
+- `config/schema_range_rules.json` shows `column_rules` with numeric range rules
 
 ### Legacy Schema Form
 
@@ -260,6 +261,28 @@ numeric values below `min` or above `max` are recorded as QC findings under the
 empty fields already excluded by `allow_empty_string: true` for that same
 column do not participate, equality to the configured bound is allowed, and
 non-numeric present values stay only in `non_numeric_values`.
+
+Minimal copyable range-rule example:
+
+```json
+{
+  "id_column": "sample_id",
+  "column_rules": {
+    "sample_id": {
+      "required": true
+    },
+    "PH": {
+      "required": true,
+      "numeric": true,
+      "min": 100,
+      "max": 130
+    }
+  }
+}
+```
+
+The checked-in example at `config/schema_range_rules.json` shows the same
+pattern applied to multiple numeric columns.
 
 If the schema JSON is malformed or any schema field has the wrong shape, the
 CLI exits before reading input tables or writing outputs and prints a clear

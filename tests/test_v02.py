@@ -2201,6 +2201,45 @@ def test_checked_in_column_rules_schema_is_applied(tmp_path: Path) -> None:
     assert ph_summary["exceeds_missing_rate_threshold"] is True
 
 
+def test_checked_in_range_rules_schema_is_applied(tmp_path: Path) -> None:
+    input_path = tmp_path / "repo_range_rules_schema.tsv"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "repo-range-rules-schema"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        (ROOT / "data" / "example.tsv").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(ROOT / "config" / "schema_range_rules.json"),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 2, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    out_of_range_values = (
+        detail_dir / "out_of_range_values.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+
+    assert file_summary["issue_counts"]["missing_values"] == 1
+    assert file_summary["issue_counts"]["non_numeric_values"] == 1
+    assert file_summary["issue_counts"]["out_of_range_values"] == 0
+    assert len(out_of_range_values) == 1
+
+
 def test_directory_mode_aggregates_files(tmp_path: Path) -> None:
     input_dir = tmp_path / "data"
     batch_dir = input_dir / "batch"

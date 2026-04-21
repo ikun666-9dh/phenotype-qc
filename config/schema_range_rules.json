@@ -1,0 +1,26 @@
+{
+  "id_column": "sample_id",
+  "column_rules": {
+    "sample_id": {
+      "required": true
+    },
+    "PH": {
+      "required": true,
+      "numeric": true,
+      "min": 100,
+      "max": 130
+    },
+    "EH": {
+      "required": true,
+      "numeric": true,
+      "min": 45,
+      "max": 55
+    },
+    "CC": {
+      "required": true,
+      "numeric": true,
+      "min": 0,
+      "max": 1
+    }
+  }
+}
