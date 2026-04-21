@@ -65,6 +65,7 @@ COLUMN_RULE_KEYS = {
     "numeric",
     "allowed_values",
     "missing_rate_threshold",
+    "allow_empty_string",
 }
 
 EXIT_SUCCESS = 0
@@ -278,6 +279,11 @@ def validate_column_rules(value: object) -> dict[str, dict[str, object]]:
                 column,
                 raw_rule["missing_rate_threshold"],
             )
+        if "allow_empty_string" in raw_rule:
+            rule["allow_empty_string"] = validate_boolean_field(
+                f"column_rules.{column}.allow_empty_string",
+                raw_rule["allow_empty_string"],
+            )
 
         column_rules[column] = rule
 
@@ -320,6 +326,7 @@ def build_effective_column_rules(
             "numeric": use_numeric_default and column != id_column,
             "allowed_values": allowed_values.get(column),
             "missing_rate_threshold": missing_rate_thresholds.get(column),
+            "allow_empty_string": False,
         }
 
         if column in numeric_columns:
@@ -330,6 +337,18 @@ def build_effective_column_rules(
         effective_rules[column] = rule
 
     return effective_rules
+
+
+def columns_allowing_empty_strings(schema: dict[str, object]) -> set[str]:
+    raw_column_rules = dict(schema["column_rules"])  # type: ignore[arg-type]
+    allowed_columns: set[str] = set()
+
+    for column, raw_rule in raw_column_rules.items():
+        rule = dict(raw_rule)
+        if bool(rule.get("allow_empty_string")):
+            allowed_columns.add(str(column))
+
+    return allowed_columns
 
 
 def load_schema(path_text: str | None) -> dict[str, object]:
@@ -464,21 +483,88 @@ def source_label(path: Path, input_path: Path) -> str:
     return path.name
 
 
-def read_table(path: Path) -> tuple[str, pd.DataFrame]:
+def build_allowed_blank_masks(
+    path: Path,
+    delimiter: str,
+    df: pd.DataFrame,
+    columns: set[str],
+) -> dict[str, pd.Series]:
+    if not columns:
+        return {}
+
+    raw_df = pd.read_csv(
+        path,
+        sep=delimiter,
+        usecols=sorted(columns),
+        converters={column: str for column in sorted(columns)},
+    )
+    allowed_blank_masks: dict[str, pd.Series] = {}
+
+    for column in sorted(columns):
+        allowed_blank_mask = df[column].isna() & raw_df[column].eq("")
+        if allowed_blank_mask.any():
+            allowed_blank_masks[column] = allowed_blank_mask
+
+    return allowed_blank_masks
+
+
+def allowed_blank_mask_for_column(
+    column: str,
+    index: pd.Index,
+    allowed_blank_masks: dict[str, pd.Series],
+) -> pd.Series:
+    return allowed_blank_masks.get(column, pd.Series(False, index=index, dtype="bool"))
+
+
+def count_missing_values_by_column(
+    df: pd.DataFrame,
+    allowed_blank_masks: dict[str, pd.Series],
+) -> dict[str, int]:
+    missing_values_by_column: dict[str, int] = {}
+
+    for column, missing_count in df.isna().sum().items():
+        allowed_blank_count = 0
+        if column in allowed_blank_masks:
+            allowed_blank_count = int(allowed_blank_masks[column].sum())
+        missing_values_by_column[column] = int(missing_count) - allowed_blank_count
+
+    return missing_values_by_column
+
+
+def read_table(
+    path: Path,
+    allow_empty_string_columns: set[str] | None = None,
+) -> tuple[str, pd.DataFrame, dict[str, pd.Series]]:
     delimiter = detect_delimiter(path)
-    return delimiter, pd.read_csv(path, sep=delimiter)
+    df = pd.read_csv(path, sep=delimiter)
+    allowed_blank_columns = {
+        column for column in set(allow_empty_string_columns or []) if column in df.columns
+    }
+
+    return (
+        delimiter,
+        df,
+        build_allowed_blank_masks(
+            path,
+            delimiter,
+            df,
+            allowed_blank_columns,
+        ),
+    )
 
 
 def build_column_summary(
     source_file: str,
     df: pd.DataFrame,
     column_rules: dict[str, dict[str, object]],
+    missing_values_by_column: dict[str, int],
 ) -> list[dict[str, object]]:
     row_count = int(len(df))
     rows: list[dict[str, object]] = []
 
-    for column, missing_count in df.isna().sum().items():
+    for column in df.columns:
         rule = dict(column_rules[column])
+        missing_count = missing_values_by_column[column]
         missing_rate = 0.0 if row_count == 0 else round(int(missing_count) / row_count, 6)
         threshold = rule["missing_rate_threshold"]
         rows.append(
@@ -504,7 +590,10 @@ def validate_file(
     schema: dict[str, object],
     genotype_ids: set[str],
 ) -> dict[str, object]:
-    delimiter, df = read_table(path)
+    delimiter, df, allowed_blank_masks = read_table(
+        path,
+        columns_allowing_empty_strings(schema),
+    )
     source_file = source_label(path, input_path)
     id_column = str(schema["id_column"])
     column_rules = build_effective_column_rules(list(df.columns), schema)
@@ -522,14 +611,19 @@ def validate_file(
             {"source_file": source_file, "column": column}
         )
 
-    missing_values_by_column = {column: int(count) for column, count in df.isna().sum().items()}
+    missing_values_by_column = count_missing_values_by_column(df, allowed_blank_masks)
     for column, count in missing_values_by_column.items():
         if count:
             details["missing_values"].append(
                 {"source_file": source_file, "column": column, "missing_count": int(count)}
             )
 
-    column_summary = build_column_summary(source_file, df, column_rules)
+    column_summary = build_column_summary(
+        source_file,
+        df,
+        column_rules,
+        missing_values_by_column,
+    )
     for row in column_summary:
         if row["exceeds_missing_rate_threshold"]:
             details["missing_rate_threshold_violations"].append(
@@ -575,7 +669,16 @@ def validate_file(
         if column not in df.columns or not bool(rule["numeric"]):
             continue
 
-        invalid_mask = df[column].notna() & pd.to_numeric(df[column], errors="coerce").isna()
+        allowed_blank_mask = allowed_blank_mask_for_column(
+            column,
+            df.index,
+            allowed_blank_masks,
+        )
+        invalid_mask = (
+            df[column].notna()
+            & ~allowed_blank_mask
+            & pd.to_numeric(df[column], errors="coerce").isna()
+        )
         for index, value in df.loc[invalid_mask, column].items():
             details["non_numeric_values"].append(
                 {
@@ -592,7 +695,16 @@ def validate_file(
             continue
 
         allowed = {normalize_allowed_value(value) for value in raw_values}
-        invalid_mask = df[column].notna() & ~df[column].map(normalize_allowed_value).isin(allowed)
+        allowed_blank_mask = allowed_blank_mask_for_column(
+            column,
+            df.index,
+            allowed_blank_masks,
+        )
+        invalid_mask = (
+            df[column].notna()
+            & ~allowed_blank_mask
+            & ~df[column].map(normalize_allowed_value).isin(allowed)
+        )
 
         for index, value in df.loc[invalid_mask, column].items():
             details["invalid_allowed_values"].append(
@@ -660,10 +772,13 @@ def build_summary(
             else:
                 total_issue_counts[name] += len(rows)
 
+    has_qc_issues = any(int(count) > 0 for count in total_issue_counts.values())
     summary = {
         "input": str(input_path),
         "schema": schema_path,
         "sample_list": sample_list_path,
+        "status": "qc_issues" if has_qc_issues else "clean",
+        "has_qc_issues": has_qc_issues,
         "files_processed": len(results),
         "totals": {
             "row_count": sum(int(result["row_count"]) for result in results),
@@ -871,6 +986,8 @@ def write_column_summary(path: Path, rows: list[dict[str, object]]) -> None:
 
 
 def summary_has_qc_issues(summary: dict[str, object]) -> bool:
+    if "has_qc_issues" in summary:
+        return bool(summary["has_qc_issues"])
     total_issue_counts = dict(summary["totals"]["issue_counts"])  # type: ignore[index]
     return any(int(count) > 0 for count in total_issue_counts.values())
 

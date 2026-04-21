@@ -78,7 +78,7 @@ The tool now supports:
 - a genotype sample list text file with one sample ID per line
 - single-file mode and directory batch mode
 - a Markdown report
-- a summary JSON file with per-file `column_summary` missingness details
+- a summary JSON file with per-file `column_summary` missingness details plus top-level `status` and `has_qc_issues` fields for automation
 - a per-column summary TSV next to the summary JSON
 - issue detail TSV files under `reports/issues/`
 
@@ -114,6 +114,12 @@ The CLI uses these exit codes:
 Treat exit code `2` as "QC issues were found" rather than as a crash. The
 checked-in example data may legitimately return `2` because it contains known
 QC findings.
+
+On successful runs, `summary.json` mirrors this with top-level
+`status` and `has_qc_issues` fields:
+
+- `status: "clean"` and `has_qc_issues: false` for clean runs
+- `status: "qc_issues"` and `has_qc_issues: true` when QC findings were recorded
 
 ## Schema Notes
 
@@ -162,6 +168,7 @@ rule objects. Each rule object can include:
 - `numeric`: boolean
 - `allowed_values`: list
 - `missing_rate_threshold`: number in the range `0` to `1`
+- `allow_empty_string`: boolean
 
 Example:
 
@@ -214,6 +221,21 @@ numeric and keeps the legacy threshold. If `column_rules.PH.numeric` is set to
 When the legacy schema omits `numeric_columns`, the existing default still
 applies: every input column other than `id_column` is treated as numeric unless
 `column_rules` overrides that column with `numeric: false`.
+
+`allow_empty_string` is supported only inside `column_rules`. When
+`column_rules.<column>.allow_empty_string` is `true`, a literal empty field in
+that column is treated as an allowed present blank for that column only. This
+only changes three checks for that column:
+
+- missing-value counting
+- numeric validation
+- `allowed_values` validation
+
+It does not change the CLI's global NA parsing or other validations. Tokens such
+as `NA`, `NaN`, or whitespace-only strings keep their current behavior; only
+cells that are literal empty fields under the current parser are treated as
+allowed blanks. When the property is absent or `false`, the current behavior
+stays the same.
 
 If the schema JSON is malformed or any schema field has the wrong shape, the
 CLI exits before reading input tables or writing outputs and prints a clear
