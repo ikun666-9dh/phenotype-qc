@@ -12,6 +12,10 @@ __pycache__/
 .tmp_runtime/
 .pydeps/
 .skilldeps/
+codex-pytest-*/
+pytest-cache-files-*/
+pytest-run-tmp/
+.pytest_tmp/
 
 # Generated reports
 reports/*

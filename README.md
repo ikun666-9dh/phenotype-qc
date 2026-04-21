@@ -4,9 +4,41 @@
 
 ## Requirements
 
-- Python 3.11 or newer
-- `pandas`
-- `pytest` for running the tests
+- Python 3.11 is preferred for the most reproducible local setup
+- the pinned dependencies in `requirements.txt` and `requirements-dev.txt`
+
+## Quickstart
+
+Create the local virtual environment and install the pinned dependencies:
+
+```powershell
+.\scripts\setup.ps1
+```
+
+Run the full test suite with the virtual environment interpreter:
+
+```powershell
+.\scripts\test.ps1
+```
+
+Run the checked-in example data with fixed outputs under `reports/example/`:
+
+```powershell
+.\scripts\run_example.ps1
+```
+
+After the example run, you should have:
+
+- `reports/example/report.md`
+- `reports/example/summary.json`
+- `reports/example/summary_columns.tsv`
+- detail TSVs under `reports/example/issues/`
+
+If you need to bypass the PowerShell execution policy for a single run, use:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1
+```
 
 ## v0.2 CLI
 
@@ -69,6 +101,10 @@ The legacy `--out` flag still works as an alias for `--report-out`. When you use
 
 ## Schema Notes
 
+The checked-in `config/schema.json` includes missing-rate threshold examples
+for this project, and the CLI applies thresholds from whichever schema file
+you pass to `--schema`.
+
 The schema JSON can also define per-column missing-rate thresholds:
 
 ```json
@@ -88,6 +124,13 @@ The Markdown report also includes a per-file missingness table with:
 - missing rate per column
 - configured threshold, when present
 - whether the column exceeds that threshold
+
+## Reproducibility Notes
+
+- `collect_input_files()` processes directory inputs in sorted path order
+- the helper scripts run the project from the repository root
+- Markdown, JSON, and TSV outputs are written as UTF-8 with explicit `\n` line endings
+- issue detail TSV files are written in a stable sorted order
 
 ## Testing
 

@@ -174,6 +174,226 @@ def test_missing_rate_equal_to_threshold_is_not_flagged(tmp_path: Path) -> None:
     assert "PH" not in threshold_violations
 
 
+def test_schema_rejects_non_numeric_threshold_value(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-threshold-type" / "report.md"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n",
+        encoding="utf-8",
+    )
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "missing_rate_thresholds": {"PH": "high"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert (
+        "Schema field 'missing_rate_thresholds' values must be numbers between 0 and 1."
+        in result.stderr
+    )
+
+
+def test_schema_rejects_threshold_outside_zero_to_one_range(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-threshold-range" / "report.md"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n",
+        encoding="utf-8",
+    )
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "missing_rate_thresholds": {"PH": 1.2},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema field 'missing_rate_thresholds' values must be between 0 and 1." in result.stderr
+
+
+def test_schema_rejects_non_object_missing_rate_thresholds(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-threshold-object" / "report.md"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n",
+        encoding="utf-8",
+    )
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "missing_rate_thresholds": ["PH"],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema field 'missing_rate_thresholds' must be an object." in result.stderr
+
+
+def test_multiple_thresholded_columns_are_flagged_in_one_file(tmp_path: Path) -> None:
+    input_path = tmp_path / "multiple_thresholds.tsv"
+    schema_path = tmp_path / "schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "multiple-thresholds"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t\t\t1\n"
+        "S2\t\t49.0\t1\n"
+        "S3\t117.1\t\t0\n",
+        encoding="utf-8",
+    )
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "required_columns": ["sample_id", "PH", "EH", "CC"],
+                "numeric_columns": ["PH", "EH", "CC"],
+                "allowed_values": {"CC": [0, 1, "0", "1"]},
+                "missing_rate_thresholds": {"PH": 0.2, "EH": 0.2},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    ph_summary = next(
+        row for row in file_summary["column_summary"] if row["column"] == "PH"
+    )
+    eh_summary = next(
+        row for row in file_summary["column_summary"] if row["column"] == "EH"
+    )
+    threshold_violations = (
+        detail_dir / "missing_rate_threshold_violations.tsv"
+    ).read_text(encoding="utf-8")
+
+    assert file_summary["issue_counts"]["missing_rate_threshold_violations"] == 2
+    assert ph_summary["missing_rate"] == 0.666667
+    assert ph_summary["exceeds_missing_rate_threshold"] is True
+    assert eh_summary["missing_rate"] == 0.666667
+    assert eh_summary["exceeds_missing_rate_threshold"] is True
+    assert "PH" in threshold_violations
+    assert "EH" in threshold_violations
+
+
+def test_checked_in_schema_missing_rate_thresholds_are_applied(tmp_path: Path) -> None:
+    input_path = tmp_path / "repo_schema_thresholds.tsv"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "repo-schema-thresholds"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t\t50.2\t1\n"
+        "S2\t\t\t1\n"
+        "S3\t\t48.8\t0\n"
+        "S4\t116.0\t47.5\t1\n",
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(ROOT / "config" / "schema.json"),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    ph_summary = next(
+        row for row in file_summary["column_summary"] if row["column"] == "PH"
+    )
+    eh_summary = next(
+        row for row in file_summary["column_summary"] if row["column"] == "EH"
+    )
+    threshold_violations = (
+        detail_dir / "missing_rate_threshold_violations.tsv"
+    ).read_text(encoding="utf-8")
+
+    assert file_summary["issue_counts"]["missing_rate_threshold_violations"] == 1
+    assert ph_summary["missing_rate"] == 0.75
+    assert ph_summary["missing_rate_threshold"] == 0.5
+    assert ph_summary["exceeds_missing_rate_threshold"] is True
+    assert eh_summary["missing_rate"] == 0.25
+    assert eh_summary["missing_rate_threshold"] == 0.5
+    assert eh_summary["exceeds_missing_rate_threshold"] is False
+    assert "PH" in threshold_violations
+    assert "EH" not in threshold_violations
+
+
 def test_directory_mode_aggregates_files(tmp_path: Path) -> None:
     input_dir = tmp_path / "data"
     batch_dir = input_dir / "batch"

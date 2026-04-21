@@ -13,22 +13,27 @@ DETAIL_FILES = {
     "missing_required_columns": {
         "filename": "missing_required_columns.tsv",
         "columns": ["source_file", "column"],
+        "sort_by": ["source_file", "column"],
     },
     "missing_values": {
         "filename": "missing_values.tsv",
         "columns": ["source_file", "column", "missing_count"],
+        "sort_by": ["source_file", "column"],
     },
     "duplicate_sample_ids": {
         "filename": "duplicate_sample_ids.tsv",
         "columns": ["source_file", "sample_id", "duplicate_count"],
+        "sort_by": ["source_file", "sample_id"],
     },
     "non_numeric_values": {
         "filename": "non_numeric_values.tsv",
         "columns": ["source_file", "column", "row", "value"],
+        "sort_by": ["source_file", "column", "row"],
     },
     "invalid_allowed_values": {
         "filename": "invalid_allowed_values.tsv",
         "columns": ["source_file", "column", "row", "value"],
+        "sort_by": ["source_file", "column", "row"],
     },
     "missing_rate_threshold_violations": {
         "filename": "missing_rate_threshold_violations.tsv",
@@ -40,16 +45,25 @@ DETAIL_FILES = {
             "missing_rate",
             "missing_rate_threshold",
         ],
+        "sort_by": ["source_file", "column"],
     },
     "phenotype_ids_missing_from_genotype": {
         "filename": "phenotype_ids_missing_from_genotype.tsv",
         "columns": ["source_file", "sample_id"],
+        "sort_by": ["source_file", "sample_id"],
     },
     "genotype_ids_missing_from_phenotype": {
         "filename": "genotype_ids_missing_from_phenotype.tsv",
         "columns": ["source_file", "sample_id"],
+        "sort_by": ["source_file", "sample_id"],
     },
 }
+
+
+def write_text_output(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
 
 
 def parse_args() -> argparse.Namespace:
@@ -644,8 +658,7 @@ def build_report(
 
 
 def write_summary_json(path: Path, summary: dict[str, object]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    write_text_output(path, json.dumps(summary, indent=2))
 
 
 def write_detail_tables(detail_dir: Path, detail_rows: dict[str, list[dict[str, object]]]) -> None:
@@ -653,7 +666,17 @@ def write_detail_tables(detail_dir: Path, detail_rows: dict[str, list[dict[str, 
 
     for name, spec in DETAIL_FILES.items():
         table = pd.DataFrame(detail_rows[name], columns=spec["columns"])
-        table.to_csv(detail_dir / spec["filename"], sep="\t", index=False)
+        if not table.empty:
+            table = table.sort_values(by=spec["sort_by"], kind="mergesort").reset_index(
+                drop=True
+            )
+        table.to_csv(
+            detail_dir / spec["filename"],
+            sep="\t",
+            index=False,
+            encoding="utf-8",
+            lineterminator="\n",
+        )
 
 
 def write_column_summary(path: Path, rows: list[dict[str, object]]) -> None:
@@ -668,7 +691,7 @@ def write_column_summary(path: Path, rows: list[dict[str, object]]) -> None:
         "exceeds_missing_rate_threshold",
     ]
     table = pd.DataFrame(rows, columns=columns)
-    table.to_csv(path, sep="\t", index=False)
+    table.to_csv(path, sep="\t", index=False, encoding="utf-8", lineterminator="\n")
 
 
 def main() -> int:
@@ -701,8 +724,7 @@ def main() -> int:
             detail_dir,
         )
 
-        report_out.parent.mkdir(parents=True, exist_ok=True)
-        report_out.write_text(report, encoding="utf-8")
+        write_text_output(report_out, report)
         write_summary_json(summary_out, summary)
         write_column_summary(column_summary_out, column_summary_rows)
         write_detail_tables(detail_dir, detail_rows)

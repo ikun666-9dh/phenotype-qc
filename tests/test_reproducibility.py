@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(ROOT / "src" / "phenotype_qc.py"), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=ROOT,
+    )
+
+
+def run_powershell_script(
+    script_name: str,
+    *args: str,
+    cwd: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(ROOT / "scripts" / script_name),
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=cwd or ROOT,
+    )
+
+
+def write_schema(path: Path) -> None:
+    path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "required_columns": ["sample_id", "PH", "EH", "CC"],
+                "numeric_columns": ["PH", "EH", "CC"],
+                "allowed_values": {"CC": [0, 1, "0", "1"]},
+                "missing_rate_thresholds": {"PH": 0.2, "EH": 0.2},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def collect_output_bytes(output_root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(output_root).as_posix(): path.read_bytes()
+        for path in sorted(output_root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def test_repeated_runs_produce_identical_outputs(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    sample_list_path = tmp_path / "genotype_ids.txt"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "repeated"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S2\t\t\t1\n"
+        "S1\t120.5\t50.2\t1\n"
+        "S3\t118.3\t49.0\t0\n",
+        encoding="utf-8",
+    )
+    write_schema(schema_path)
+    sample_list_path.write_text("S1\nS2\nS3\n", encoding="utf-8")
+
+    args = (
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--sample-list",
+        str(sample_list_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    first_result = run_cli(*args)
+    assert first_result.returncode == 0, first_result.stderr
+
+    first_outputs = collect_output_bytes(output_root)
+    assert first_outputs
+    for content in first_outputs.values():
+        assert b"\r\n" not in content
+
+    second_result = run_cli(*args)
+    assert second_result.returncode == 0, second_result.stderr
+
+    second_outputs = collect_output_bytes(output_root)
+    assert second_outputs == first_outputs
+
+
+def test_directory_summary_file_order_is_stable(tmp_path: Path) -> None:
+    input_dir = tmp_path / "data"
+    nested_dir = input_dir / "batch"
+    schema_path = tmp_path / "schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "stable-order"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    nested_dir.mkdir(parents=True)
+    (input_dir / "zeta.tsv").write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n",
+        encoding="utf-8",
+    )
+    (input_dir / "alpha.tsv").write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S2\t118.3\t49.0\t1\n",
+        encoding="utf-8",
+    )
+    (nested_dir / "beta.tsv").write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S3\t117.1\t48.8\t0\n",
+        encoding="utf-8",
+    )
+    write_schema(schema_path)
+
+    result = run_cli(
+        "--input",
+        str(input_dir),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert [file_summary["source_file"] for file_summary in summary["files"]] == [
+        "alpha.tsv",
+        "batch/beta.tsv",
+        "zeta.tsv",
+    ]
+
+
+def test_run_example_script_writes_expected_outputs(tmp_path: Path) -> None:
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "example-script"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    result = run_powershell_script(
+        "run_example.ps1",
+        "-PythonExecutable",
+        sys.executable,
+        "-ReportOut",
+        str(report_path),
+        "-SummaryOut",
+        str(summary_path),
+        "-DetailDir",
+        str(detail_dir),
+        cwd=tmp_path,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert report_path.exists()
+    assert summary_path.exists()
+    assert (detail_dir / "missing_rate_threshold_violations.tsv").exists()
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert summary["input"].endswith("data\\example.tsv") or summary["input"].endswith(
+        "data/example.tsv"
+    )
