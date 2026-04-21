@@ -34,6 +34,10 @@ After the example run, you should have:
 - `reports/example/summary_columns.tsv`
 - detail TSVs under `reports/example/issues/`
 
+The checked-in example data in `data/example.tsv` contains QC findings, so a
+successful example run may legitimately return exit code `2` while still
+writing the normal outputs.
+
 If you need to bypass the PowerShell execution policy for a single run, use:
 
 ```powershell
@@ -98,6 +102,18 @@ The legacy `--out` flag still works as an alias for `--report-out`. When you use
 - summary JSON at the same path with a `.json` suffix
 - per-column summary TSV at the same path with a `_columns.tsv` suffix
 - detail TSVs under a sibling `issues/` directory
+
+## Exit Codes
+
+The CLI uses these exit codes:
+
+- `0`: the program ran successfully and no QC findings were recorded
+- `1`: the program failed before finishing, for example because of bad paths, invalid schema, malformed JSON, invalid CLI usage, or another execution error
+- `2`: the program ran successfully and wrote the normal report, summary JSON, column summary TSV, and detail TSV files, but one or more QC findings were recorded
+
+Treat exit code `2` as "QC issues were found" rather than as a crash. The
+checked-in example data may legitimately return `2` because it contains known
+QC findings.
 
 ## Schema Notes
 

@@ -99,7 +99,7 @@ def test_repeated_runs_produce_identical_outputs(tmp_path: Path) -> None:
     )
 
     first_result = run_cli(*args)
-    assert first_result.returncode == 0, first_result.stderr
+    assert first_result.returncode == 2, first_result.stderr
 
     first_outputs = collect_output_bytes(output_root)
     assert first_outputs
@@ -107,7 +107,7 @@ def test_repeated_runs_produce_identical_outputs(tmp_path: Path) -> None:
         assert b"\r\n" not in content
 
     second_result = run_cli(*args)
-    assert second_result.returncode == 0, second_result.stderr
+    assert second_result.returncode == 2, second_result.stderr
 
     second_outputs = collect_output_bytes(output_root)
     assert second_outputs == first_outputs
@@ -182,7 +182,7 @@ def test_run_example_script_writes_expected_outputs(tmp_path: Path) -> None:
         cwd=tmp_path,
     )
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 2, result.stderr
     assert report_path.exists()
     assert summary_path.exists()
     assert (detail_dir / "missing_rate_threshold_violations.tsv").exists()

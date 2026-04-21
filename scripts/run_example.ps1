@@ -11,6 +11,7 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$exitCode = 0
 
 Push-Location $repoRoot
 try {
@@ -31,7 +32,11 @@ try {
         --report-out $ReportOut `
         --summary-out $SummaryOut `
         --detail-dir $DetailDir
+
+    $exitCode = $LASTEXITCODE
 }
 finally {
     Pop-Location
 }
+
+exit $exitCode

@@ -67,6 +67,10 @@ COLUMN_RULE_KEYS = {
     "missing_rate_threshold",
 }
 
+EXIT_SUCCESS = 0
+EXIT_FAILURE = 1
+EXIT_QC_ISSUES = 2
+
 
 def write_text_output(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -866,8 +870,19 @@ def write_column_summary(path: Path, rows: list[dict[str, object]]) -> None:
     table.to_csv(path, sep="\t", index=False, encoding="utf-8", lineterminator="\n")
 
 
+def summary_has_qc_issues(summary: dict[str, object]) -> bool:
+    total_issue_counts = dict(summary["totals"]["issue_counts"])  # type: ignore[index]
+    return any(int(count) > 0 for count in total_issue_counts.values())
+
+
 def main() -> int:
-    args = parse_args()
+    try:
+        args = parse_args()
+    except SystemExit as exc:
+        if exc.code == 0:
+            return EXIT_SUCCESS
+        return EXIT_FAILURE
+
     input_path = Path(args.input)
 
     try:
@@ -902,13 +917,15 @@ def main() -> int:
         write_detail_tables(detail_dir, detail_rows)
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
-        return 1
+        return EXIT_FAILURE
 
     print(f"Wrote report to {report_out}")
     print(f"Wrote summary to {summary_out}")
     print(f"Wrote column summary to {column_summary_out}")
     print(f"Wrote detail files to {detail_dir}")
-    return 0
+    if summary_has_qc_issues(summary):
+        return EXIT_QC_ISSUES
+    return EXIT_SUCCESS
 
 
 if __name__ == "__main__":

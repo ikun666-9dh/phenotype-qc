@@ -66,6 +66,98 @@ def write_column_rules_schema(path: Path) -> None:
     )
 
 
+def test_successful_run_without_qc_issues_returns_zero(tmp_path: Path) -> None:
+    input_path = tmp_path / "clean.tsv"
+    schema_path = tmp_path / "schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "clean-success"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n"
+        "S2\t118.3\t49.0\t0\n",
+        encoding="utf-8",
+    )
+    write_schema(schema_path)
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert report_path.exists()
+    assert summary_path.exists()
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert all(count == 0 for count in summary["totals"]["issue_counts"].values())
+
+
+def test_successful_run_with_qc_issues_returns_two_and_writes_outputs(tmp_path: Path) -> None:
+    input_path = tmp_path / "findings.tsv"
+    schema_path = tmp_path / "schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "success-with-findings"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n"
+        "S2\t\t49.0\t0\n",
+        encoding="utf-8",
+    )
+    write_schema(schema_path)
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 2, result.stderr
+    assert report_path.exists()
+    assert summary_path.exists()
+    assert (detail_dir / "missing_rate_threshold_violations.tsv").exists()
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert summary["totals"]["issue_counts"]["missing_values"] == 1
+    assert summary["totals"]["issue_counts"]["missing_rate_threshold_violations"] == 1
+
+
+def test_execution_failure_returns_one(tmp_path: Path) -> None:
+    input_path = tmp_path / "missing.tsv"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "execution-failure" / "report.md"
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Input path not found" in result.stderr
+    assert not report_path.exists()
+
+
 def test_legacy_schema_fields_still_work_without_column_rules(tmp_path: Path) -> None:
     input_path = tmp_path / "legacy.tsv"
     schema_path = tmp_path / "legacy_schema.json"
@@ -95,7 +187,7 @@ def test_legacy_schema_fields_still_work_without_column_rules(tmp_path: Path) ->
         str(detail_dir),
     )
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 2, result.stderr
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     file_summary = summary["files"][0]
@@ -139,7 +231,7 @@ def test_column_rules_schema_works(tmp_path: Path) -> None:
         str(detail_dir),
     )
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 2, result.stderr
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     file_summary = summary["files"][0]
@@ -200,7 +292,7 @@ def test_column_rules_override_legacy_fields_per_property(tmp_path: Path) -> Non
         str(detail_dir),
     )
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 2, result.stderr
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     file_summary = summary["files"][0]
@@ -251,7 +343,7 @@ def test_single_file_mode_with_schema_and_sample_list(tmp_path: Path) -> None:
         str(detail_dir),
     )
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 2, result.stderr
     assert report_path.exists()
     assert summary_path.exists()
     assert column_summary_path.exists()
@@ -338,7 +430,7 @@ def test_missing_rate_equal_to_threshold_is_not_flagged(tmp_path: Path) -> None:
         str(detail_dir),
     )
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 2, result.stderr
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     file_summary = summary["files"][0]
@@ -884,7 +976,7 @@ def test_multiple_thresholded_columns_are_flagged_in_one_file(tmp_path: Path) ->
         str(detail_dir),
     )
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 2, result.stderr
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     file_summary = summary["files"][0]
@@ -936,7 +1028,7 @@ def test_checked_in_schema_missing_rate_thresholds_are_applied(tmp_path: Path) -
         str(detail_dir),
     )
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 2, result.stderr
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     file_summary = summary["files"][0]
@@ -989,7 +1081,7 @@ def test_checked_in_column_rules_schema_is_applied(tmp_path: Path) -> None:
         str(detail_dir),
     )
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 2, result.stderr
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     file_summary = summary["files"][0]
@@ -1048,7 +1140,7 @@ def test_directory_mode_aggregates_files(tmp_path: Path) -> None:
         str(detail_dir),
     )
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 2, result.stderr
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     genotype_missing = (
@@ -1092,7 +1184,7 @@ def test_missing_required_columns_are_reported(tmp_path: Path) -> None:
         str(detail_dir),
     )
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 2, result.stderr
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     missing_columns = (

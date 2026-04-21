@@ -34,7 +34,7 @@ def test_legacy_out_still_writes_companion_outputs(tmp_path: Path) -> None:
 
     result = run_cli("--input", str(input_path), "--out", str(report_path))
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 2, result.stderr
     assert report_path.exists()
     assert report_path.with_suffix(".json").exists()
     assert (report_path.parent / "issues" / "duplicate_sample_ids.tsv").exists()
