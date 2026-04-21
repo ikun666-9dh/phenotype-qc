@@ -26,6 +26,11 @@ DETAIL_FILES = {
         "columns": ["source_file", "sample_id", "duplicate_count"],
         "sort_by": ["source_file", "sample_id"],
     },
+    "duplicate_column_values": {
+        "filename": "duplicate_column_values.tsv",
+        "columns": ["source_file", "column", "value", "duplicate_count"],
+        "sort_by": ["source_file", "column"],
+    },
     "non_numeric_values": {
         "filename": "non_numeric_values.tsv",
         "columns": ["source_file", "column", "row", "value"],
@@ -66,6 +71,7 @@ COLUMN_RULE_KEYS = {
     "allowed_values",
     "missing_rate_threshold",
     "allow_empty_string",
+    "unique",
 }
 
 EXIT_SUCCESS = 0
@@ -284,6 +290,11 @@ def validate_column_rules(value: object) -> dict[str, dict[str, object]]:
                 f"column_rules.{column}.allow_empty_string",
                 raw_rule["allow_empty_string"],
             )
+        if "unique" in raw_rule:
+            rule["unique"] = validate_boolean_field(
+                f"column_rules.{column}.unique",
+                raw_rule["unique"],
+            )
 
         column_rules[column] = rule
 
@@ -327,6 +338,7 @@ def build_effective_column_rules(
             "allowed_values": allowed_values.get(column),
             "missing_rate_threshold": missing_rate_thresholds.get(column),
             "allow_empty_string": False,
+            "unique": False,
         }
 
         if column in numeric_columns:
@@ -401,6 +413,12 @@ def load_schema(path_text: str | None) -> dict[str, object]:
     id_column = raw.get("id_column", "sample_id")
     if not isinstance(id_column, str) or not id_column.strip():
         raise ValueError("Schema field 'id_column' must be a non-empty string.")
+    id_column_rule = dict(column_rules.get(id_column, {}))
+    if bool(id_column_rule.get("unique")):
+        raise ValueError(
+            f"Schema field 'column_rules.{id_column}.unique' is not allowed because "
+            f"id_column '{id_column}' already has built-in duplicate checking."
+        )
 
     schema.update(
         {
@@ -529,6 +547,15 @@ def count_missing_values_by_column(
         missing_values_by_column[column] = int(missing_count) - allowed_blank_count
 
     return missing_values_by_column
+
+
+def duplicate_value_counts(series: pd.Series) -> list[tuple[object, int]]:
+    counts: dict[object, int] = {}
+
+    for value in series.tolist():
+        counts[value] = counts.get(value, 0) + 1
+
+    return [(value, count) for value, count in counts.items() if count > 1]
 
 
 def read_table(
@@ -666,6 +693,27 @@ def validate_file(
                 )
 
     for column, rule in column_rules.items():
+        if column == id_column or column not in df.columns or not bool(rule["unique"]):
+            continue
+
+        allowed_blank_mask = allowed_blank_mask_for_column(
+            column,
+            df.index,
+            allowed_blank_masks,
+        )
+        present_values = df.loc[df[column].notna() & ~allowed_blank_mask, column]
+
+        for value, count in duplicate_value_counts(present_values):
+            details["duplicate_column_values"].append(
+                {
+                    "source_file": source_file,
+                    "column": column,
+                    "value": value,
+                    "duplicate_count": int(count),
+                }
+            )
+
+    for column, rule in column_rules.items():
         if column not in df.columns or not bool(rule["numeric"]):
             continue
 
@@ -722,6 +770,9 @@ def validate_file(
         "duplicate_sample_ids": sum(
             row["duplicate_count"] for row in details["duplicate_sample_ids"]
         ),
+        "duplicate_column_values": sum(
+            row["duplicate_count"] for row in details["duplicate_column_values"]
+        ),
         "non_numeric_values": len(details["non_numeric_values"]),
         "invalid_allowed_values": len(details["invalid_allowed_values"]),
         "missing_rate_threshold_violations": len(details["missing_rate_threshold_violations"]),
@@ -765,7 +816,7 @@ def build_summary(
         for name in DETAIL_FILES:
             rows = list(result["details"][name])
             detail_rows[name].extend(rows)
-            if name == "duplicate_sample_ids":
+            if name in {"duplicate_sample_ids", "duplicate_column_values"}:
                 total_issue_counts[name] += sum(row["duplicate_count"] for row in rows)
             elif name == "missing_values":
                 total_issue_counts[name] += sum(row["missing_count"] for row in rows)
@@ -824,6 +875,7 @@ def build_report(
         ["Missing required columns", total_issue_counts["missing_required_columns"]],
         ["Missing values", total_issue_counts["missing_values"]],
         ["Duplicate sample IDs", total_issue_counts["duplicate_sample_ids"]],
+        ["Duplicate column values", total_issue_counts["duplicate_column_values"]],
         ["Non-numeric values", total_issue_counts["non_numeric_values"]],
         ["Invalid allowed values", total_issue_counts["invalid_allowed_values"]],
         [
@@ -877,6 +929,7 @@ def build_report(
                         ["Missing required columns", issue_counts["missing_required_columns"]],
                         ["Missing values", issue_counts["missing_values"]],
                         ["Duplicate sample IDs", issue_counts["duplicate_sample_ids"]],
+                        ["Duplicate column values", issue_counts["duplicate_column_values"]],
                         ["Non-numeric values", issue_counts["non_numeric_values"]],
                         ["Invalid allowed values", issue_counts["invalid_allowed_values"]],
                         [

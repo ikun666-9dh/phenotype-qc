@@ -252,6 +252,98 @@ def test_column_rules_schema_works(tmp_path: Path) -> None:
     assert ph_summary["exceeds_missing_rate_threshold"] is True
 
 
+def test_unique_column_rule_clean_non_id_column_returns_zero(tmp_path: Path) -> None:
+    input_path = tmp_path / "unique_clean.tsv"
+    schema_path = tmp_path / "unique_clean_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "unique-clean"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n"
+        "S2\t118.3\t49.0\t0\n"
+        "S3\t117.1\t48.8\t1\n",
+        encoding="utf-8",
+    )
+    schema = build_column_rules_schema()
+    schema["column_rules"]["PH"]["unique"] = True  # type: ignore[index]
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    duplicate_column_values = (
+        detail_dir / "duplicate_column_values.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+
+    assert file_summary["issue_counts"]["duplicate_column_values"] == 0
+    assert summary["totals"]["issue_counts"]["duplicate_column_values"] == 0
+    assert len(duplicate_column_values) == 1
+
+
+def test_unique_column_rule_reports_duplicate_values_and_returns_two(tmp_path: Path) -> None:
+    input_path = tmp_path / "unique_findings.tsv"
+    schema_path = tmp_path / "unique_findings_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "unique-findings"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n"
+        "S2\t120.5\t49.0\t0\n"
+        "S3\t118.1\t48.8\t1\n",
+        encoding="utf-8",
+    )
+    schema = build_column_rules_schema()
+    schema["column_rules"]["PH"]["unique"] = True  # type: ignore[index]
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 2, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    duplicate_column_values = (
+        detail_dir / "duplicate_column_values.tsv"
+    ).read_text(encoding="utf-8")
+
+    assert file_summary["issue_counts"]["duplicate_column_values"] == 2
+    assert summary["totals"]["issue_counts"]["duplicate_column_values"] == 2
+    assert "PH" in duplicate_column_values
+    assert "120.5" in duplicate_column_values
+    assert "\t2\n" in duplicate_column_values or duplicate_column_values.endswith("\t2")
+
+
 def test_allow_empty_string_true_treats_blank_as_present(tmp_path: Path) -> None:
     input_path = tmp_path / "allow_empty_string.tsv"
     schema_path = tmp_path / "allow_empty_string_schema.json"
@@ -352,6 +444,51 @@ def test_allow_empty_string_changes_only_blank_issue_from_exit_two_to_zero(
 
     assert without_allow_result.returncode == 2, without_allow_result.stderr
     assert with_allow_result.returncode == 0, with_allow_result.stderr
+
+
+def test_unique_column_rule_ignores_missing_values(tmp_path: Path) -> None:
+    input_path = tmp_path / "unique_missing_values.tsv"
+    schema_path = tmp_path / "unique_missing_values_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "unique-missing-values"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t\t1\n"
+        "S2\t118.3\t\t0\n"
+        "S3\t117.1\t48.8\t1\n",
+        encoding="utf-8",
+    )
+    schema = build_column_rules_schema()
+    schema["column_rules"]["EH"]["unique"] = True  # type: ignore[index]
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 2, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    duplicate_column_values = (
+        detail_dir / "duplicate_column_values.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+
+    assert file_summary["issue_counts"]["missing_values"] == 2
+    assert file_summary["issue_counts"]["duplicate_column_values"] == 0
+    assert len(duplicate_column_values) == 1
 
 
 def test_allow_empty_string_absent_or_false_preserves_current_behavior(tmp_path: Path) -> None:
@@ -459,6 +596,52 @@ def test_allow_empty_string_works_with_legacy_schema_fields(tmp_path: Path) -> N
     assert ph_summary["missing_count"] == 0
     assert ph_summary["missing_rate_threshold"] == 0.2
     assert ph_summary["exceeds_missing_rate_threshold"] is False
+
+
+def test_unique_column_rule_ignores_allow_empty_string_blanks(tmp_path: Path) -> None:
+    input_path = tmp_path / "unique_allow_empty_string.tsv"
+    schema_path = tmp_path / "unique_allow_empty_string_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "unique-allow-empty-string"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t\t50.2\t1\n"
+        "S2\t\t49.0\t0\n"
+        "S3\t118.3\t48.8\t1\n",
+        encoding="utf-8",
+    )
+    schema = build_column_rules_schema()
+    schema["column_rules"]["PH"]["allow_empty_string"] = True  # type: ignore[index]
+    schema["column_rules"]["PH"]["unique"] = True  # type: ignore[index]
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    duplicate_column_values = (
+        detail_dir / "duplicate_column_values.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+
+    assert file_summary["issue_counts"]["missing_values"] == 0
+    assert file_summary["issue_counts"]["duplicate_column_values"] == 0
+    assert len(duplicate_column_values) == 1
 
 
 def test_allow_empty_string_only_affects_target_column(tmp_path: Path) -> None:
@@ -930,6 +1113,122 @@ def test_schema_rejects_non_boolean_allow_empty_string_column_rule(tmp_path: Pat
 
     assert result.returncode == 1
     assert "Schema field 'column_rules.PH.allow_empty_string' must be a boolean." in result.stderr
+
+
+def test_schema_rejects_non_boolean_unique_column_rule(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-unique" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "column_rules": {
+                    "PH": {"unique": "yes"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema field 'column_rules.PH.unique' must be a boolean." in result.stderr
+
+
+def test_schema_rejects_unique_on_active_id_column(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-unique-id-column" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "PH",
+                "column_rules": {
+                    "PH": {"unique": True},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "column_rules.PH.unique" in result.stderr
+    assert "already has built-in duplicate checking" in result.stderr
+
+
+def test_schema_allows_false_unique_on_active_id_column(tmp_path: Path) -> None:
+    input_path = tmp_path / "id_column_unique_false.tsv"
+    schema_path = tmp_path / "schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "id-column-unique-false"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "PH\tEH\tCC\n"
+        "S1\t50.2\t1\n"
+        "S1\t49.0\t0\n"
+        "S2\t48.8\t1\n",
+        encoding="utf-8",
+    )
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "PH",
+                "column_rules": {
+                    "PH": {"unique": False},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 2, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    duplicate_column_values = (
+        detail_dir / "duplicate_column_values.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+
+    assert file_summary["issue_counts"]["duplicate_sample_ids"] == 2
+    assert file_summary["issue_counts"]["duplicate_column_values"] == 0
+    assert len(duplicate_column_values) == 1
 
 
 def test_schema_rejects_non_numeric_column_rule_missing_rate_threshold(tmp_path: Path) -> None:

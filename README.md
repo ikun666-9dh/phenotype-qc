@@ -89,6 +89,7 @@ The checks include:
 - missing required columns
 - missing values by column
 - duplicate sample IDs
+- duplicate values in non-ID columns when `column_rules.<column>.unique` is enabled
 - non-numeric values in numeric columns
 - invalid allowed values
 - missing-rate threshold violations for trait columns defined in the schema
@@ -169,6 +170,7 @@ rule objects. Each rule object can include:
 - `allowed_values`: list
 - `missing_rate_threshold`: number in the range `0` to `1`
 - `allow_empty_string`: boolean
+- `unique`: boolean
 
 Example:
 
@@ -236,6 +238,16 @@ as `NA`, `NaN`, or whitespace-only strings keep their current behavior; only
 cells that are literal empty fields under the current parser are treated as
 allowed blanks. When the property is absent or `false`, the current behavior
 stays the same.
+
+`unique` is also supported only inside `column_rules`, and only for non-ID
+columns in this version. When `column_rules.<column>.unique` is `true`,
+duplicate present values in that column are recorded as QC findings under the
+`duplicate_column_values` category. Missing values do not participate, and
+literal empty fields already excluded by `allow_empty_string: true` for that
+same column also do not participate. Setting `column_rules.<id_column>.unique`
+to `true` is rejected, because the active `id_column` already has built-in
+duplicate checking. When it is absent or `false`, the existing ID duplicate
+behavior stays unchanged.
 
 If the schema JSON is malformed or any schema field has the wrong shape, the
 CLI exits before reading input tables or writing outputs and prints a clear
