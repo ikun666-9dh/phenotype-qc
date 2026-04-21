@@ -19,6 +19,14 @@ def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def write_example_input(path: Path) -> None:
+    path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n",
+        encoding="utf-8",
+    )
+
+
 def write_schema(path: Path) -> None:
     path.write_text(
         json.dumps(
@@ -179,11 +187,7 @@ def test_schema_rejects_non_numeric_threshold_value(tmp_path: Path) -> None:
     schema_path = tmp_path / "schema.json"
     report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-threshold-type" / "report.md"
 
-    input_path.write_text(
-        "sample_id\tPH\tEH\tCC\n"
-        "S1\t120.5\t50.2\t1\n",
-        encoding="utf-8",
-    )
+    write_example_input(input_path)
     schema_path.write_text(
         json.dumps(
             {
@@ -215,11 +219,7 @@ def test_schema_rejects_threshold_outside_zero_to_one_range(tmp_path: Path) -> N
     schema_path = tmp_path / "schema.json"
     report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-threshold-range" / "report.md"
 
-    input_path.write_text(
-        "sample_id\tPH\tEH\tCC\n"
-        "S1\t120.5\t50.2\t1\n",
-        encoding="utf-8",
-    )
+    write_example_input(input_path)
     schema_path.write_text(
         json.dumps(
             {
@@ -243,16 +243,41 @@ def test_schema_rejects_threshold_outside_zero_to_one_range(tmp_path: Path) -> N
     assert "Schema field 'missing_rate_thresholds' values must be between 0 and 1." in result.stderr
 
 
+def test_schema_rejects_threshold_below_zero(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-threshold-negative" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "missing_rate_thresholds": {"PH": -0.1},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema field 'missing_rate_thresholds' values must be between 0 and 1." in result.stderr
+
+
 def test_schema_rejects_non_object_missing_rate_thresholds(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
     report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-threshold-object" / "report.md"
 
-    input_path.write_text(
-        "sample_id\tPH\tEH\tCC\n"
-        "S1\t120.5\t50.2\t1\n",
-        encoding="utf-8",
-    )
+    write_example_input(input_path)
     schema_path.write_text(
         json.dumps(
             {
@@ -274,6 +299,195 @@ def test_schema_rejects_non_object_missing_rate_thresholds(tmp_path: Path) -> No
 
     assert result.returncode == 1
     assert "Schema field 'missing_rate_thresholds' must be an object." in result.stderr
+
+
+def test_schema_rejects_non_list_required_columns(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-required-columns" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "required_columns": "sample_id",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema field 'required_columns' must be a list of strings." in result.stderr
+
+
+def test_schema_rejects_non_list_numeric_columns(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-numeric-columns" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "numeric_columns": "PH",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema field 'numeric_columns' must be a list of strings." in result.stderr
+
+
+def test_schema_rejects_non_mapping_allowed_values(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-allowed-values" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "allowed_values": ["CC"],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert (
+        "Schema field 'allowed_values' must be an object mapping column names to lists "
+        "of allowed values."
+    ) in result.stderr
+
+
+def test_schema_rejects_non_string_id_column(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-id-column" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": 123,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema field 'id_column' must be a non-empty string." in result.stderr
+
+
+def test_schema_rejects_malformed_json(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-json" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text('{"id_column": "sample_id",', encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Invalid schema JSON in" in result.stderr
+
+
+def test_schema_rejects_non_object_root(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-schema-root" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(json.dumps(["sample_id", "PH"]), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema must be a JSON object" in result.stderr
+
+
+def test_schema_rejects_non_list_allowed_values_entry(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-allowed-values-entry" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "allowed_values": {"CC": "0"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Entry for 'CC' has type str." in result.stderr
 
 
 def test_multiple_thresholded_columns_are_flagged_in_one_file(tmp_path: Path) -> None:

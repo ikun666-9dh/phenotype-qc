@@ -141,6 +141,61 @@ def ensure_under_reports(path: Path) -> Path:
     return path
 
 
+def validate_string_list(field_name: str, value: object) -> list[str]:
+    if not isinstance(value, list):
+        raise ValueError(f"Schema field '{field_name}' must be a list of strings.")
+
+    for index, item in enumerate(value):
+        if not isinstance(item, str):
+            raise ValueError(
+                f"Schema field '{field_name}' must be a list of strings. "
+                f"Item {index} has type {type(item).__name__}."
+            )
+
+    return value
+
+
+def validate_allowed_values(value: object) -> dict[str, list[object]]:
+    if not isinstance(value, dict):
+        raise ValueError(
+            "Schema field 'allowed_values' must be an object mapping column names "
+            "to lists of allowed values."
+        )
+
+    for column, allowed in value.items():
+        if not isinstance(column, str):
+            raise ValueError("Schema field 'allowed_values' keys must be strings.")
+        if not isinstance(allowed, list):
+            raise ValueError(
+                "Schema field 'allowed_values' must be an object mapping column names "
+                f"to lists of allowed values. Entry for '{column}' has type "
+                f"{type(allowed).__name__}."
+            )
+
+    return value
+
+
+def validate_missing_rate_thresholds(value: object) -> dict[str, int | float]:
+    if not isinstance(value, dict):
+        raise ValueError("Schema field 'missing_rate_thresholds' must be an object.")
+
+    for column, threshold in value.items():
+        if not isinstance(column, str):
+            raise ValueError("Schema field 'missing_rate_thresholds' keys must be strings.")
+        if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
+            raise ValueError(
+                "Schema field 'missing_rate_thresholds' values must be numbers between 0 "
+                f"and 1. Invalid entry for '{column}': {threshold!r}."
+            )
+        if threshold < 0 or threshold > 1:
+            raise ValueError(
+                "Schema field 'missing_rate_thresholds' values must be between 0 and 1. "
+                f"Invalid entry for '{column}': {threshold}."
+            )
+
+    return value
+
+
 def load_schema(path_text: str | None) -> dict[str, object]:
     schema: dict[str, object] = {
         "path": None,
@@ -168,40 +223,18 @@ def load_schema(path_text: str | None) -> dict[str, object]:
     if not isinstance(raw, dict):
         raise ValueError(f"Schema must be a JSON object: {path}")
 
-    required_columns = raw.get("required_columns", [])
-    numeric_columns = raw.get("numeric_columns", [])
-    allowed_values = raw.get("allowed_values", {})
-    missing_rate_thresholds = raw.get("missing_rate_thresholds", {})
-
-    if not isinstance(required_columns, list) or not all(
-        isinstance(value, str) for value in required_columns
-    ):
-        raise ValueError("Schema field 'required_columns' must be a list of strings.")
-
-    if not isinstance(numeric_columns, list) or not all(
-        isinstance(value, str) for value in numeric_columns
-    ):
-        raise ValueError("Schema field 'numeric_columns' must be a list of strings.")
-
-    if not isinstance(allowed_values, dict) or not all(
-        isinstance(key, str) and isinstance(value, list) for key, value in allowed_values.items()
-    ):
-        raise ValueError("Schema field 'allowed_values' must be an object of lists.")
-
-    if not isinstance(missing_rate_thresholds, dict):
-        raise ValueError("Schema field 'missing_rate_thresholds' must be an object.")
-
-    for column, threshold in missing_rate_thresholds.items():
-        if not isinstance(column, str):
-            raise ValueError("Schema field 'missing_rate_thresholds' keys must be strings.")
-        if not isinstance(threshold, (int, float)):
-            raise ValueError(
-                "Schema field 'missing_rate_thresholds' values must be numbers between 0 and 1."
-            )
-        if threshold < 0 or threshold > 1:
-            raise ValueError(
-                "Schema field 'missing_rate_thresholds' values must be between 0 and 1."
-            )
+    required_columns = validate_string_list(
+        "required_columns",
+        raw.get("required_columns", []),
+    )
+    numeric_columns = validate_string_list(
+        "numeric_columns",
+        raw.get("numeric_columns", []),
+    )
+    allowed_values = validate_allowed_values(raw.get("allowed_values", {}))
+    missing_rate_thresholds = validate_missing_rate_thresholds(
+        raw.get("missing_rate_thresholds", {})
+    )
 
     id_column = raw.get("id_column", "sample_id")
     if not isinstance(id_column, str) or not id_column.strip():

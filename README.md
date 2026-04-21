@@ -105,6 +105,16 @@ The checked-in `config/schema.json` includes missing-rate threshold examples
 for this project, and the CLI applies thresholds from whichever schema file
 you pass to `--schema`.
 
+The schema file must be a JSON object. When present, the CLI expects:
+
+- `id_column` to be a non-empty string
+- `required_columns` to be a list of strings
+- `numeric_columns` to be a list of strings
+- `allowed_values` to be an object that maps column names to lists of allowed values
+- `missing_rate_thresholds` to be an object that maps column names to numeric thresholds in the range `0` to `1`
+
+If the schema JSON is malformed or any schema field has the wrong shape, the CLI exits before processing input files and prints a clear `Error:` message to stderr.
+
 The schema JSON can also define per-column missing-rate thresholds:
 
 ```json
