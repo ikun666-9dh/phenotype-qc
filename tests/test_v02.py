@@ -42,6 +42,180 @@ def write_schema(path: Path) -> None:
     )
 
 
+def write_column_rules_schema(path: Path) -> None:
+    path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "column_rules": {
+                    "sample_id": {"required": True},
+                    "PH": {
+                        "required": True,
+                        "numeric": True,
+                        "missing_rate_threshold": 0.2,
+                    },
+                    "EH": {"numeric": True},
+                    "CC": {
+                        "numeric": True,
+                        "allowed_values": [0, 1, "0", "1"],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_legacy_schema_fields_still_work_without_column_rules(tmp_path: Path) -> None:
+    input_path = tmp_path / "legacy.tsv"
+    schema_path = tmp_path / "legacy_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "legacy-schema"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n"
+        "S2\t\t48.8\t0\n",
+        encoding="utf-8",
+    )
+    write_schema(schema_path)
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    ph_summary = next(
+        row for row in file_summary["column_summary"] if row["column"] == "PH"
+    )
+
+    assert file_summary["issue_counts"]["missing_rate_threshold_violations"] == 1
+    assert ph_summary["missing_count"] == 1
+    assert ph_summary["missing_rate_threshold"] == 0.2
+    assert (detail_dir / "missing_rate_threshold_violations.tsv").exists()
+
+
+def test_column_rules_schema_works(tmp_path: Path) -> None:
+    input_path = tmp_path / "column_rules.tsv"
+    schema_path = tmp_path / "column_rules.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "column-rules"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n"
+        "S2\t\tbad\t2\n"
+        "S3\t118.1\t48.8\t0\n",
+        encoding="utf-8",
+    )
+    write_column_rules_schema(schema_path)
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    ph_summary = next(
+        row for row in file_summary["column_summary"] if row["column"] == "PH"
+    )
+
+    assert file_summary["issue_counts"]["non_numeric_values"] == 1
+    assert file_summary["issue_counts"]["invalid_allowed_values"] == 1
+    assert file_summary["issue_counts"]["missing_rate_threshold_violations"] == 1
+    assert ph_summary["missing_count"] == 1
+    assert ph_summary["exceeds_missing_rate_threshold"] is True
+
+
+def test_column_rules_override_legacy_fields_per_property(tmp_path: Path) -> None:
+    input_path = tmp_path / "mixed_schema.tsv"
+    schema_path = tmp_path / "mixed_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "mixed-schema"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\tbad\t\t2\n"
+        "S2\tbad\t48.8\t2\n",
+        encoding="utf-8",
+    )
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "required_columns": ["sample_id", "ZZ"],
+                "numeric_columns": ["PH", "EH", "CC"],
+                "allowed_values": {"CC": [0, 1, "0", "1"]},
+                "missing_rate_thresholds": {"PH": 0.2},
+                "column_rules": {
+                    "PH": {"numeric": False},
+                    "EH": {"missing_rate_threshold": 0.2},
+                    "CC": {"allowed_values": [0, 1, 2, "0", "1", "2"]},
+                    "ZZ": {"required": False},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    eh_summary = next(
+        row for row in file_summary["column_summary"] if row["column"] == "EH"
+    )
+
+    assert file_summary["missing_required_columns"] == []
+    assert file_summary["issue_counts"]["non_numeric_values"] == 0
+    assert file_summary["issue_counts"]["invalid_allowed_values"] == 0
+    assert file_summary["issue_counts"]["missing_rate_threshold_violations"] == 1
+    assert eh_summary["missing_rate_threshold"] == 0.2
+    assert eh_summary["exceeds_missing_rate_threshold"] is True
+
+
 def test_single_file_mode_with_schema_and_sample_list(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
@@ -212,6 +386,130 @@ def test_schema_rejects_non_numeric_threshold_value(tmp_path: Path) -> None:
         "Schema field 'missing_rate_thresholds' values must be numbers between 0 and 1."
         in result.stderr
     )
+
+
+def test_schema_rejects_non_mapping_column_rules(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-column-rules" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "column_rules": ["PH"],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema field 'column_rules' must be an object mapping column names" in result.stderr
+
+
+def test_schema_rejects_non_object_column_rule_entry(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-column-rule-entry" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "column_rules": {"PH": "numeric"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema field 'column_rules' entry for 'PH' must be an object." in result.stderr
+
+
+def test_schema_rejects_unsupported_allow_empty_string_column_rule(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-allow-empty-string" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "column_rules": {
+                    "PH": {"allow_empty_string": True},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema field 'column_rules' entry for 'PH' has unknown property" in result.stderr
+    assert "'allow_empty_string'" in result.stderr
+
+
+def test_schema_rejects_non_numeric_column_rule_missing_rate_threshold(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-column-rule-threshold" / "report.md"
+
+    write_example_input(input_path)
+    schema_path.write_text(
+        json.dumps(
+            {
+                "id_column": "sample_id",
+                "column_rules": {
+                    "PH": {"missing_rate_threshold": "high"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert (
+        "Schema field 'column_rules.PH.missing_rate_threshold' values must be numbers "
+        "between 0 and 1."
+    ) in result.stderr
 
 
 def test_schema_rejects_nan_threshold_value(tmp_path: Path) -> None:

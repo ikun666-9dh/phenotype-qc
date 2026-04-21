@@ -105,13 +105,47 @@ The checked-in `config/schema.json` includes missing-rate threshold examples
 for this project, and the CLI applies thresholds from whichever schema file
 you pass to `--schema`.
 
-The schema file must be a JSON object. When present, the CLI expects:
+The schema file must be a JSON object. When present, the CLI supports both the legacy top-level fields and the optional `column_rules` form.
+
+Legacy fields still work:
 
 - `id_column` to be a non-empty string
 - `required_columns` to be a list of strings
 - `numeric_columns` to be a list of strings
 - `allowed_values` to be an object that maps column names to lists of allowed values
 - `missing_rate_thresholds` to be an object that maps column names to numeric thresholds in the range `0` to `1`
+
+The optional `column_rules` field must be an object that maps column names to rule objects. Each rule object can include:
+
+- `required`: boolean
+- `numeric`: boolean
+- `allowed_values`: list
+- `missing_rate_threshold`: number in the range `0` to `1`
+
+Example:
+
+```json
+{
+  "id_column": "sample_id",
+  "column_rules": {
+    "sample_id": {
+      "required": true
+    },
+    "PH": {
+      "required": true,
+      "numeric": true,
+      "missing_rate_threshold": 0.2
+    },
+    "CC": {
+      "allowed_values": [0, 1, "0", "1"]
+    }
+  }
+}
+```
+
+If both legacy fields and `column_rules` are present, the CLI merges them and `column_rules` wins per property for the same column. For example, `column_rules.PH.numeric` overrides the legacy `numeric_columns` rule for `PH`, while legacy settings for other properties on `PH` still apply unless `column_rules` also overrides them.
+
+When the legacy schema omits `numeric_columns`, the existing default still applies: every input column other than `id_column` is treated as numeric unless `column_rules` overrides that column with `numeric: false`.
 
 If the schema JSON is malformed or any schema field has the wrong shape, the CLI exits before reading input tables or writing outputs and prints a clear `Error:` message to stderr. Non-standard JSON constants such as `NaN` and `Infinity` are rejected.
 

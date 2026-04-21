@@ -60,6 +60,13 @@ DETAIL_FILES = {
     },
 }
 
+COLUMN_RULE_KEYS = {
+    "required",
+    "numeric",
+    "allowed_values",
+    "missing_rate_threshold",
+}
+
 
 def write_text_output(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -176,6 +183,30 @@ def validate_allowed_values(value: object) -> dict[str, list[object]]:
     return value
 
 
+def validate_missing_rate_threshold_value(
+    field_name: str,
+    column: str,
+    threshold: object,
+) -> float:
+    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
+        raise ValueError(
+            f"Schema field '{field_name}' values must be numbers between 0 and 1. "
+            f"Invalid entry for '{column}': {threshold!r}."
+        )
+    if not math.isfinite(float(threshold)):
+        raise ValueError(
+            f"Schema field '{field_name}' values must be finite numbers between 0 and 1. "
+            f"Invalid entry for '{column}': {threshold!r}."
+        )
+    if threshold < 0 or threshold > 1:
+        raise ValueError(
+            f"Schema field '{field_name}' values must be between 0 and 1. "
+            f"Invalid entry for '{column}': {threshold}."
+        )
+
+    return float(threshold)
+
+
 def validate_missing_rate_thresholds(value: object) -> dict[str, int | float]:
     if not isinstance(value, dict):
         raise ValueError("Schema field 'missing_rate_thresholds' must be an object.")
@@ -183,27 +214,118 @@ def validate_missing_rate_thresholds(value: object) -> dict[str, int | float]:
     for column, threshold in value.items():
         if not isinstance(column, str):
             raise ValueError("Schema field 'missing_rate_thresholds' keys must be strings.")
-        if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
-            raise ValueError(
-                "Schema field 'missing_rate_thresholds' values must be numbers between 0 "
-                f"and 1. Invalid entry for '{column}': {threshold!r}."
-            )
-        if not math.isfinite(float(threshold)):
-            raise ValueError(
-                "Schema field 'missing_rate_thresholds' values must be finite numbers "
-                f"between 0 and 1. Invalid entry for '{column}': {threshold!r}."
-            )
-        if threshold < 0 or threshold > 1:
-            raise ValueError(
-                "Schema field 'missing_rate_thresholds' values must be between 0 and 1. "
-                f"Invalid entry for '{column}': {threshold}."
-            )
+        validate_missing_rate_threshold_value("missing_rate_thresholds", column, threshold)
 
     return value
 
 
+def validate_boolean_field(field_name: str, value: object) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"Schema field '{field_name}' must be a boolean.")
+
+    return value
+
+
+def validate_column_rules(value: object) -> dict[str, dict[str, object]]:
+    if not isinstance(value, dict):
+        raise ValueError(
+            "Schema field 'column_rules' must be an object mapping column names to rule objects."
+        )
+
+    column_rules: dict[str, dict[str, object]] = {}
+
+    for column, raw_rule in value.items():
+        if not isinstance(column, str):
+            raise ValueError("Schema field 'column_rules' keys must be strings.")
+        if not isinstance(raw_rule, dict):
+            raise ValueError(
+                f"Schema field 'column_rules' entry for '{column}' must be an object."
+            )
+
+        unknown_keys = sorted(set(raw_rule) - COLUMN_RULE_KEYS)
+        if unknown_keys:
+            raise ValueError(
+                f"Schema field 'column_rules' entry for '{column}' has unknown property "
+                f"'{unknown_keys[0]}'."
+            )
+
+        rule: dict[str, object] = {}
+
+        if "required" in raw_rule:
+            rule["required"] = validate_boolean_field(
+                f"column_rules.{column}.required",
+                raw_rule["required"],
+            )
+        if "numeric" in raw_rule:
+            rule["numeric"] = validate_boolean_field(
+                f"column_rules.{column}.numeric",
+                raw_rule["numeric"],
+            )
+        if "allowed_values" in raw_rule:
+            allowed_values = raw_rule["allowed_values"]
+            if not isinstance(allowed_values, list):
+                raise ValueError(
+                    f"Schema field 'column_rules.{column}.allowed_values' must be a list."
+                )
+            rule["allowed_values"] = allowed_values
+        if "missing_rate_threshold" in raw_rule:
+            rule["missing_rate_threshold"] = validate_missing_rate_threshold_value(
+                f"column_rules.{column}.missing_rate_threshold",
+                column,
+                raw_rule["missing_rate_threshold"],
+            )
+
+        column_rules[column] = rule
+
+    return column_rules
+
+
 def reject_non_standard_json_constant(constant: str) -> None:
     raise ValueError(f"unsupported JSON constant {constant!r}")
+
+
+def build_effective_column_rules(
+    columns: list[str],
+    schema: dict[str, object],
+) -> dict[str, dict[str, object]]:
+    ordered_columns = list(
+        dict.fromkeys(
+            [
+                *columns,
+                *list(schema["required_columns"]),
+                *list(schema["numeric_columns"]),
+                *dict(schema["allowed_values"]).keys(),  # type: ignore[arg-type]
+                *dict(schema["missing_rate_thresholds"]).keys(),  # type: ignore[arg-type]
+                *dict(schema["column_rules"]).keys(),  # type: ignore[arg-type]
+            ]
+        )
+    )
+    effective_rules: dict[str, dict[str, object]] = {}
+    id_column = str(schema["id_column"])
+    required_columns = set(schema["required_columns"])
+    numeric_columns = set(schema["numeric_columns"])
+    allowed_values = dict(schema["allowed_values"])  # type: ignore[arg-type]
+    missing_rate_thresholds = dict(schema["missing_rate_thresholds"])  # type: ignore[arg-type]
+    raw_column_rules = dict(schema["column_rules"])  # type: ignore[arg-type]
+    use_numeric_default = len(numeric_columns) == 0
+
+    for column in ordered_columns:
+        raw_rule = dict(raw_column_rules.get(column, {}))
+        rule = {
+            "required": column in required_columns,
+            "numeric": use_numeric_default and column != id_column,
+            "allowed_values": allowed_values.get(column),
+            "missing_rate_threshold": missing_rate_thresholds.get(column),
+        }
+
+        if column in numeric_columns:
+            rule["numeric"] = True
+
+        rule.update(raw_rule)
+
+        effective_rules[column] = rule
+
+    return effective_rules
 
 
 def load_schema(path_text: str | None) -> dict[str, object]:
@@ -214,6 +336,7 @@ def load_schema(path_text: str | None) -> dict[str, object]:
         "numeric_columns": [],
         "allowed_values": {},
         "missing_rate_thresholds": {},
+        "column_rules": {},
     }
 
     if not path_text:
@@ -250,6 +373,7 @@ def load_schema(path_text: str | None) -> dict[str, object]:
     missing_rate_thresholds = validate_missing_rate_thresholds(
         raw.get("missing_rate_thresholds", {})
     )
+    column_rules = validate_column_rules(raw.get("column_rules", {}))
 
     id_column = raw.get("id_column", "sample_id")
     if not isinstance(id_column, str) or not id_column.strip():
@@ -263,6 +387,7 @@ def load_schema(path_text: str | None) -> dict[str, object]:
             "numeric_columns": numeric_columns,
             "allowed_values": allowed_values,
             "missing_rate_thresholds": missing_rate_thresholds,
+            "column_rules": column_rules,
         }
     )
     return schema
@@ -343,14 +468,15 @@ def read_table(path: Path) -> tuple[str, pd.DataFrame]:
 def build_column_summary(
     source_file: str,
     df: pd.DataFrame,
-    missing_rate_thresholds: dict[str, float],
+    column_rules: dict[str, dict[str, object]],
 ) -> list[dict[str, object]]:
     row_count = int(len(df))
     rows: list[dict[str, object]] = []
 
     for column, missing_count in df.isna().sum().items():
+        rule = dict(column_rules[column])
         missing_rate = 0.0 if row_count == 0 else round(int(missing_count) / row_count, 6)
-        threshold = missing_rate_thresholds.get(column)
+        threshold = rule["missing_rate_threshold"]
         rows.append(
             {
                 "source_file": source_file,
@@ -377,15 +503,12 @@ def validate_file(
     delimiter, df = read_table(path)
     source_file = source_label(path, input_path)
     id_column = str(schema["id_column"])
-    required_columns = list(schema["required_columns"])
-    numeric_columns = list(schema["numeric_columns"]) or [
-        column for column in df.columns if column != id_column
+    column_rules = build_effective_column_rules(list(df.columns), schema)
+    required_columns = [
+        column
+        for column, rule in column_rules.items()
+        if bool(rule["required"])
     ]
-    allowed_values = dict(schema["allowed_values"])
-    missing_rate_thresholds = {
-        str(column): float(threshold)
-        for column, threshold in dict(schema["missing_rate_thresholds"]).items()
-    }
 
     details = {name: [] for name in DETAIL_FILES}
     missing_required_columns = [column for column in required_columns if column not in df.columns]
@@ -402,7 +525,7 @@ def validate_file(
                 {"source_file": source_file, "column": column, "missing_count": int(count)}
             )
 
-    column_summary = build_column_summary(source_file, df, missing_rate_thresholds)
+    column_summary = build_column_summary(source_file, df, column_rules)
     for row in column_summary:
         if row["exceeds_missing_rate_threshold"]:
             details["missing_rate_threshold_violations"].append(
@@ -444,8 +567,8 @@ def validate_file(
                     {"source_file": source_file, "sample_id": sample_id}
                 )
 
-    for column in numeric_columns:
-        if column not in df.columns:
+    for column, rule in column_rules.items():
+        if column not in df.columns or not bool(rule["numeric"]):
             continue
 
         invalid_mask = df[column].notna() & pd.to_numeric(df[column], errors="coerce").isna()
@@ -459,8 +582,9 @@ def validate_file(
                 }
             )
 
-    for column, raw_values in allowed_values.items():
-        if column not in df.columns:
+    for column, rule in column_rules.items():
+        raw_values = rule["allowed_values"]
+        if column not in df.columns or raw_values is None:
             continue
 
         allowed = {normalize_allowed_value(value) for value in raw_values}
