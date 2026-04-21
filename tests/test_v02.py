@@ -961,6 +961,52 @@ def test_checked_in_schema_missing_rate_thresholds_are_applied(tmp_path: Path) -
     assert "EH" not in threshold_violations
 
 
+def test_checked_in_column_rules_schema_is_applied(tmp_path: Path) -> None:
+    input_path = tmp_path / "repo_column_rules_schema.tsv"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "repo-column-rules-schema"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tCC\n"
+        "S1\t\t1\n"
+        "S2\t\tbad\n"
+        "S3\tbad\t0\n",
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(ROOT / "config" / "schema_column_rules.json"),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    ph_summary = next(
+        row for row in file_summary["column_summary"] if row["column"] == "PH"
+    )
+
+    assert file_summary["missing_required_columns"] == ["EH"]
+    assert file_summary["issue_counts"]["missing_required_columns"] == 1
+    assert file_summary["issue_counts"]["non_numeric_values"] == 2
+    assert file_summary["issue_counts"]["invalid_allowed_values"] == 1
+    assert file_summary["issue_counts"]["missing_rate_threshold_violations"] == 1
+    assert ph_summary["missing_rate"] == 0.666667
+    assert ph_summary["missing_rate_threshold"] == 0.5
+    assert ph_summary["exceeds_missing_rate_threshold"] is True
+
+
 def test_directory_mode_aggregates_files(tmp_path: Path) -> None:
     input_dir = tmp_path / "data"
     batch_dir = input_dir / "batch"

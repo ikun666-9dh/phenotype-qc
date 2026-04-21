@@ -1,0 +1,29 @@
+{
+  "id_column": "sample_id",
+  "column_rules": {
+    "sample_id": {
+      "required": true
+    },
+    "PH": {
+      "required": true,
+      "numeric": true,
+      "missing_rate_threshold": 0.5
+    },
+    "EH": {
+      "required": true,
+      "numeric": true,
+      "missing_rate_threshold": 0.5
+    },
+    "CC": {
+      "required": true,
+      "numeric": true,
+      "allowed_values": [
+        0,
+        1,
+        "0",
+        "1"
+      ],
+      "missing_rate_threshold": 0.5
+    }
+  }
+}

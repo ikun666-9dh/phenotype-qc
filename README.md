@@ -101,21 +101,46 @@ The legacy `--out` flag still works as an alias for `--report-out`. When you use
 
 ## Schema Notes
 
-The checked-in `config/schema.json` includes missing-rate threshold examples
-for this project, and the CLI applies thresholds from whichever schema file
-you pass to `--schema`.
+The schema file must be a JSON object. When present, the CLI supports both the
+legacy top-level fields and the optional `column_rules` form.
 
-The schema file must be a JSON object. When present, the CLI supports both the legacy top-level fields and the optional `column_rules` form.
+The repository includes one checked-in example for each style:
+
+- `config/schema.json` shows the legacy schema form
+- `config/schema_column_rules.json` shows the `column_rules` schema form
+
+### Legacy Schema Form
 
 Legacy fields still work:
 
-- `id_column` to be a non-empty string
-- `required_columns` to be a list of strings
-- `numeric_columns` to be a list of strings
-- `allowed_values` to be an object that maps column names to lists of allowed values
-- `missing_rate_thresholds` to be an object that maps column names to numeric thresholds in the range `0` to `1`
+- `id_column`: non-empty string
+- `required_columns`: list of strings
+- `numeric_columns`: list of strings
+- `allowed_values`: object that maps column names to lists of allowed values
+- `missing_rate_thresholds`: object that maps column names to numeric thresholds in the range `0` to `1`
 
-The optional `column_rules` field must be an object that maps column names to rule objects. Each rule object can include:
+Example:
+
+```json
+{
+  "id_column": "sample_id",
+  "required_columns": ["sample_id", "PH", "EH", "CC"],
+  "numeric_columns": ["PH", "EH", "CC"],
+  "allowed_values": {
+    "CC": [0, 1, "0", "1"]
+  },
+  "missing_rate_thresholds": {
+    "PH": 0.5,
+    "EH": 0.5,
+    "CC": 0.5
+  }
+}
+```
+
+### `column_rules` Schema Form
+
+The optional `column_rules` field must be an object that maps column names to
+rule objects. Each rule object can include:
 
 - `required`: boolean
 - `numeric`: boolean
@@ -134,31 +159,50 @@ Example:
     "PH": {
       "required": true,
       "numeric": true,
-      "missing_rate_threshold": 0.2
+      "missing_rate_threshold": 0.5
+    },
+    "EH": {
+      "required": true,
+      "numeric": true,
+      "missing_rate_threshold": 0.5
     },
     "CC": {
-      "allowed_values": [0, 1, "0", "1"]
+      "required": true,
+      "numeric": true,
+      "allowed_values": [0, 1, "0", "1"],
+      "missing_rate_threshold": 0.5
     }
   }
 }
 ```
 
-If both legacy fields and `column_rules` are present, the CLI merges them and `column_rules` wins per property for the same column. For example, `column_rules.PH.numeric` overrides the legacy `numeric_columns` rule for `PH`, while legacy settings for other properties on `PH` still apply unless `column_rules` also overrides them.
+### Precedence When Both Forms Are Present
 
-When the legacy schema omits `numeric_columns`, the existing default still applies: every input column other than `id_column` is treated as numeric unless `column_rules` overrides that column with `numeric: false`.
+The CLI builds each column's rules in this order:
 
-If the schema JSON is malformed or any schema field has the wrong shape, the CLI exits before reading input tables or writing outputs and prints a clear `Error:` message to stderr. Non-standard JSON constants such as `NaN` and `Infinity` are rejected.
+1. defaults
+2. legacy top-level fields
+3. explicit `column_rules` properties
 
-The schema JSON can also define per-column missing-rate thresholds:
+In plain language: the CLI starts with defaults, then applies the legacy
+schema fields, then overwrites only the properties that you explicitly set in
+`column_rules`. Think of `column_rules` as per-property overrides: it only
+changes the properties you spell out, and it does not replace the whole rule
+for that column.
 
-```json
-{
-  "missing_rate_thresholds": {
-    "PH": 0.2,
-    "EH": 0.1
-  }
-}
-```
+For example, if legacy fields say `PH` is numeric and has a missing-rate
+threshold, and `column_rules.PH` only says `"required": true`, then `PH` stays
+numeric and keeps the legacy threshold. If `column_rules.PH.numeric` is set to
+`false`, that one property overrides the legacy numeric setting for `PH`.
+
+When the legacy schema omits `numeric_columns`, the existing default still
+applies: every input column other than `id_column` is treated as numeric unless
+`column_rules` overrides that column with `numeric: false`.
+
+If the schema JSON is malformed or any schema field has the wrong shape, the
+CLI exits before reading input tables or writing outputs and prints a clear
+`Error:` message to stderr. Non-standard JSON constants such as `NaN` and
+`Infinity` are rejected.
 
 Threshold values are fractions between `0` and `1`. If a column's missing rate is greater than its threshold, the CLI records a detail TSV entry and marks the issue in the report and summary JSON.
 
