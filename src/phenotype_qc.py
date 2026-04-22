@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -12,6 +13,26 @@ import pandas as pd
 
 TOOL_VERSION = "0.1.0"
 SUMMARY_SCHEMA_VERSION = "1"
+
+
+BATCH_SUMMARY_COLUMNS = [
+    "source_file",
+    "status",
+    "has_qc_issues",
+    "row_count",
+    "missing_required_columns",
+    "missing_values",
+    "duplicate_sample_ids",
+    "duplicate_column_values",
+    "out_of_range_values",
+    "non_numeric_values",
+    "invalid_allowed_values",
+    "regex_mismatches",
+    "length_violations",
+    "missing_rate_threshold_violations",
+    "phenotype_ids_missing_from_genotype",
+    "genotype_ids_missing_from_phenotype",
+]
 
 
 DETAIL_FILES = {
@@ -50,6 +71,16 @@ DETAIL_FILES = {
         "columns": ["source_file", "column", "row", "value"],
         "sort_by": ["source_file", "column", "row"],
     },
+    "regex_mismatches": {
+        "filename": "regex_mismatches.tsv",
+        "columns": ["source_file", "column", "row", "value", "regex"],
+        "sort_by": ["source_file", "column", "row"],
+    },
+    "length_violations": {
+        "filename": "length_violations.tsv",
+        "columns": ["source_file", "column", "row", "value", "length", "min_length", "max_length"],
+        "sort_by": ["source_file", "column", "row"],
+    },
     "missing_rate_threshold_violations": {
         "filename": "missing_rate_threshold_violations.tsv",
         "columns": [
@@ -83,7 +114,12 @@ COLUMN_RULE_KEYS = {
     "unique",
     "min",
     "max",
+    "regex",
+    "min_length",
+    "max_length",
 }
+
+STRING_RULE_KEYS = ("regex", "min_length", "max_length")
 
 EXIT_SUCCESS = 0
 EXIT_FAILURE = 1
@@ -261,6 +297,27 @@ def validate_finite_number_field(field_name: str, value: object) -> float:
     return number
 
 
+def validate_regex_field(field_name: str, value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"Schema field '{field_name}' must be a string.")
+
+    try:
+        re.compile(value)
+    except re.error as exc:
+        raise ValueError(
+            f"Schema field '{field_name}' must be a valid regular expression."
+        ) from exc
+
+    return value
+
+
+def validate_non_negative_integer_field(field_name: str, value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"Schema field '{field_name}' must be a non-negative integer.")
+
+    return value
+
+
 def validate_column_rules(value: object) -> dict[str, dict[str, object]]:
     if not isinstance(value, dict):
         raise ValueError(
@@ -329,8 +386,31 @@ def validate_column_rules(value: object) -> dict[str, dict[str, object]]:
                 f"column_rules.{column}.max",
                 raw_rule["max"],
             )
+        if "regex" in raw_rule:
+            rule["regex"] = validate_regex_field(
+                f"column_rules.{column}.regex",
+                raw_rule["regex"],
+            )
+        if "min_length" in raw_rule:
+            rule["min_length"] = validate_non_negative_integer_field(
+                f"column_rules.{column}.min_length",
+                raw_rule["min_length"],
+            )
+        if "max_length" in raw_rule:
+            rule["max_length"] = validate_non_negative_integer_field(
+                f"column_rules.{column}.max_length",
+                raw_rule["max_length"],
+            )
         if "min" in rule and "max" in rule and float(rule["min"]) > float(rule["max"]):
             raise ValueError(f"Schema field 'column_rules.{column}' must satisfy min <= max.")
+        if (
+            "min_length" in rule
+            and "max_length" in rule
+            and int(rule["min_length"]) > int(rule["max_length"])
+        ):
+            raise ValueError(
+                f"Schema field 'column_rules.{column}' must satisfy min_length <= max_length."
+            )
 
         column_rules[column] = rule
 
@@ -377,6 +457,9 @@ def build_effective_column_rules(
             "unique": False,
             "min": None,
             "max": None,
+            "regex": None,
+            "min_length": None,
+            "max_length": None,
         }
 
         if column in numeric_columns:
@@ -451,24 +534,34 @@ def load_schema(path_text: str | None) -> dict[str, object]:
     id_column = raw.get("id_column", "sample_id")
     if not isinstance(id_column, str) or not id_column.strip():
         raise ValueError("Schema field 'id_column' must be a non-empty string.")
+    schema_candidate = {
+        "path": str(path),
+        "id_column": id_column,
+        "required_columns": required_columns,
+        "numeric_columns": numeric_columns,
+        "allowed_values": allowed_values,
+        "missing_rate_thresholds": missing_rate_thresholds,
+        "column_rules": column_rules,
+    }
+    effective_column_rules = build_effective_column_rules([], schema_candidate)
     id_column_rule = dict(column_rules.get(id_column, {}))
     if bool(id_column_rule.get("unique")):
         raise ValueError(
             f"Schema field 'column_rules.{id_column}.unique' is not allowed because "
             f"id_column '{id_column}' already has built-in duplicate checking."
         )
+    for column, raw_rule in column_rules.items():
+        effective_rule = dict(effective_column_rules[column])
+        if not bool(effective_rule["numeric"]):
+            continue
+        for key in STRING_RULE_KEYS:
+            if key in raw_rule:
+                raise ValueError(
+                    f"Schema field 'column_rules.{column}.{key}' is not allowed because "
+                    f"column '{column}' is numeric after applying schema defaults and overrides."
+                )
 
-    schema.update(
-        {
-            "path": str(path),
-            "id_column": id_column,
-            "required_columns": required_columns,
-            "numeric_columns": numeric_columns,
-            "allowed_values": allowed_values,
-            "missing_rate_thresholds": missing_rate_thresholds,
-            "column_rules": column_rules,
-        }
-    )
+    schema.update(schema_candidate)
     return schema
 
 
@@ -531,6 +624,10 @@ def resolve_outputs(args: argparse.Namespace) -> tuple[Path, Path, Path, Path]:
         Path(args.detail_dir) if args.detail_dir else report_out.parent / "issues"
     )
     return report_out, summary_out, column_summary_out, detail_dir
+
+
+def batch_summary_output_path(summary_out: Path) -> Path:
+    return ensure_under_reports(summary_out.with_name("batch_summary.tsv"))
 
 
 def source_label(path: Path, input_path: Path) -> str:
@@ -846,6 +943,70 @@ def validate_file(
                 }
             )
 
+    for column, rule in column_rules.items():
+        pattern = rule["regex"]
+        if column not in df.columns or bool(rule["numeric"]) or pattern is None:
+            continue
+
+        compiled_pattern = re.compile(str(pattern))
+        allowed_blank_mask = allowed_blank_mask_for_column(
+            column,
+            df.index,
+            allowed_blank_masks,
+        )
+        present_values = df.loc[df[column].notna() & ~allowed_blank_mask, column]
+        mismatch_mask = present_values.map(
+            lambda value: compiled_pattern.fullmatch(str(value)) is None
+        )
+
+        for index, value in present_values[mismatch_mask].items():
+            details["regex_mismatches"].append(
+                {
+                    "source_file": source_file,
+                    "column": column,
+                    "row": int(index) + 1,
+                    "value": value,
+                    "regex": str(pattern),
+                }
+            )
+
+    for column, rule in column_rules.items():
+        min_length = rule["min_length"]
+        max_length = rule["max_length"]
+        if (
+            column not in df.columns
+            or bool(rule["numeric"])
+            or (min_length is None and max_length is None)
+        ):
+            continue
+
+        allowed_blank_mask = allowed_blank_mask_for_column(
+            column,
+            df.index,
+            allowed_blank_masks,
+        )
+        present_values = df.loc[df[column].notna() & ~allowed_blank_mask, column]
+        value_lengths = present_values.map(lambda value: len(str(value)))
+        violation_mask = pd.Series(False, index=present_values.index, dtype="bool")
+
+        if min_length is not None:
+            violation_mask |= value_lengths < int(min_length)
+        if max_length is not None:
+            violation_mask |= value_lengths > int(max_length)
+
+        for index, value in present_values[violation_mask].items():
+            details["length_violations"].append(
+                {
+                    "source_file": source_file,
+                    "column": column,
+                    "row": int(index) + 1,
+                    "value": value,
+                    "length": int(value_lengths.loc[index]),
+                    "min_length": "" if min_length is None else int(min_length),
+                    "max_length": "" if max_length is None else int(max_length),
+                }
+            )
+
     issue_counts = {
         "missing_required_columns": len(details["missing_required_columns"]),
         "missing_values": sum(missing_values_by_column.values()),
@@ -858,6 +1019,8 @@ def validate_file(
         "non_numeric_values": len(details["non_numeric_values"]),
         "out_of_range_values": len(details["out_of_range_values"]),
         "invalid_allowed_values": len(details["invalid_allowed_values"]),
+        "regex_mismatches": len(details["regex_mismatches"]),
+        "length_violations": len(details["length_violations"]),
         "missing_rate_threshold_violations": len(details["missing_rate_threshold_violations"]),
         "phenotype_ids_missing_from_genotype": len(
             details["phenotype_ids_missing_from_genotype"]
@@ -978,6 +1141,8 @@ def build_report(
         ["Non-numeric values", total_issue_counts["non_numeric_values"]],
         ["Out-of-range values", total_issue_counts["out_of_range_values"]],
         ["Invalid allowed values", total_issue_counts["invalid_allowed_values"]],
+        ["Regex mismatches", total_issue_counts["regex_mismatches"]],
+        ["Length violations", total_issue_counts["length_violations"]],
         [
             "Missing-rate threshold violations",
             total_issue_counts["missing_rate_threshold_violations"],
@@ -1033,6 +1198,8 @@ def build_report(
                         ["Non-numeric values", issue_counts["non_numeric_values"]],
                         ["Out-of-range values", issue_counts["out_of_range_values"]],
                         ["Invalid allowed values", issue_counts["invalid_allowed_values"]],
+                        ["Regex mismatches", issue_counts["regex_mismatches"]],
+                        ["Length violations", issue_counts["length_violations"]],
                         [
                             "Missing-rate threshold violations",
                             issue_counts["missing_rate_threshold_violations"],
@@ -1139,6 +1306,43 @@ def write_column_summary(path: Path, rows: list[dict[str, object]]) -> None:
     table.to_csv(path, sep="\t", index=False, encoding="utf-8", lineterminator="\n")
 
 
+def write_batch_summary(path: Path, summary: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = []
+    file_summaries = list(summary.get("files", []))  # type: ignore[arg-type]
+    for file_summary in file_summaries:
+        issue_counts = dict(file_summary["issue_counts"])
+        rows.append(
+            {
+                "source_file": file_summary["source_file"],
+                "status": file_summary["status"],
+                "has_qc_issues": file_summary["has_qc_issues"],
+                "row_count": file_summary["row_count"],
+                "missing_required_columns": issue_counts["missing_required_columns"],
+                "missing_values": issue_counts["missing_values"],
+                "duplicate_sample_ids": issue_counts["duplicate_sample_ids"],
+                "duplicate_column_values": issue_counts["duplicate_column_values"],
+                "out_of_range_values": issue_counts["out_of_range_values"],
+                "non_numeric_values": issue_counts["non_numeric_values"],
+                "invalid_allowed_values": issue_counts["invalid_allowed_values"],
+                "regex_mismatches": issue_counts["regex_mismatches"],
+                "length_violations": issue_counts["length_violations"],
+                "missing_rate_threshold_violations": issue_counts[
+                    "missing_rate_threshold_violations"
+                ],
+                "phenotype_ids_missing_from_genotype": issue_counts[
+                    "phenotype_ids_missing_from_genotype"
+                ],
+                "genotype_ids_missing_from_phenotype": issue_counts[
+                    "genotype_ids_missing_from_phenotype"
+                ],
+            }
+        )
+
+    table = pd.DataFrame(rows, columns=BATCH_SUMMARY_COLUMNS)
+    table.to_csv(path, sep="\t", index=False, encoding="utf-8", lineterminator="\n")
+
+
 def summary_has_qc_issues(summary: dict[str, object]) -> bool:
     if "has_qc_issues" in summary:
         return bool(summary["has_qc_issues"])
@@ -1176,6 +1380,9 @@ def main() -> int:
             sample_list_path,
             results,
         )
+        batch_summary_out = (
+            batch_summary_output_path(summary_out) if input_path.is_dir() else None
+        )
         summary["summary_path"] = str(summary_out)
         summary["column_summary_path"] = str(column_summary_out)
         report = build_report(
@@ -1190,6 +1397,8 @@ def main() -> int:
         write_text_output(report_out, report)
         write_summary_json(summary_out, summary)
         write_column_summary(column_summary_out, column_summary_rows)
+        if batch_summary_out is not None:
+            write_batch_summary(batch_summary_out, summary)
         write_detail_tables(detail_dir, detail_rows)
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)

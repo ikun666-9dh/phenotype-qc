@@ -1,0 +1,9 @@
+{
+    "id_column": "sample_id",
+    "column_rules": {
+        "CODE": {
+            "numeric": false,
+            "max_length": 1.5
+        }
+    }
+}

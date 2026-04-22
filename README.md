@@ -70,6 +70,9 @@ python .\src\phenotype_qc.py `
   --detail-dir .\reports\issues
 ```
 
+Directory-mode runs also write `.\reports\batch_summary.tsv` next to the JSON
+summary. Single-file runs do not create this extra batch-only TSV.
+
 The tool now supports:
 
 - CSV or TSV inputs
@@ -80,6 +83,7 @@ The tool now supports:
 - a Markdown report
 - a summary JSON file with static `tool_version` and `summary_schema_version` metadata, per-file `column_summary` missingness details, per-file `status` / `has_qc_issues`, and top-level `status`, `has_qc_issues`, `files_clean`, and `files_with_qc_issues` fields for automation
 - a per-column summary TSV next to the summary JSON
+- a compact `batch_summary.tsv` next to the summary JSON for directory inputs
 - issue detail TSV files under `reports/issues/`
 
 All generated outputs must stay under `reports/`.
@@ -93,6 +97,8 @@ The checks include:
 - non-numeric values in numeric columns
 - out-of-range values in numeric columns when `column_rules.<column>.min` or `max` is enabled
 - invalid allowed values
+- regex mismatches in non-numeric columns when `column_rules.<column>.regex` is enabled
+- length violations in non-numeric columns when `column_rules.<column>.min_length` or `max_length` is enabled
 - missing-rate threshold violations for trait columns defined in the schema
 - phenotype IDs missing from the genotype list
 - genotype IDs missing from the phenotype file
@@ -105,13 +111,16 @@ The legacy `--out` flag still works as an alias for `--report-out`. When you use
 - per-column summary TSV at the same path with a `_columns.tsv` suffix
 - detail TSVs under a sibling `issues/` directory
 
+Directory inputs also write a sibling `batch_summary.tsv`. Single-file inputs do
+not.
+
 ## Exit Codes
 
 The CLI uses these exit codes:
 
 - `0`: the program ran successfully and no QC findings were recorded
 - `1`: the program failed before finishing, for example because of bad paths, invalid schema, malformed JSON, invalid CLI usage, or another execution error
-- `2`: the program ran successfully and wrote the normal report, summary JSON, column summary TSV, and detail TSV files, but one or more QC findings were recorded
+- `2`: the program ran successfully and wrote the normal report, summary JSON, column summary TSV, detail TSV files, and directory-mode `batch_summary.tsv` when applicable, but one or more QC findings were recorded
 
 Treat exit code `2` as "QC issues were found" rather than as a crash. The
 checked-in example data may legitimately return `2` because it contains known
@@ -128,6 +137,11 @@ It also includes static `tool_version` and `summary_schema_version` metadata:
 - `files_clean` and `files_with_qc_issues` count clean versus QC-issue files in directory mode
 - `tool_version` identifies the checked-in CLI release
 - `summary_schema_version` identifies the machine-readable `summary.json` shape
+
+Directory-mode runs also write a compact `batch_summary.tsv` with one row per
+processed file. Its columns mirror each file entry's `status`,
+`has_qc_issues`, `row_count`, and `issue_counts` data from `summary.json`.
+Single-file runs do not create this extra batch-only TSV.
 
 See [CHANGELOG.md](CHANGELOG.md) for a short summary of the current milestone.
 
@@ -183,6 +197,9 @@ rule objects. Each rule object can include:
 - `unique`: boolean
 - `min`: number
 - `max`: number
+- `regex`: string
+- `min_length`: non-negative integer
+- `max_length`: non-negative integer
 
 Example:
 
@@ -292,6 +309,37 @@ Minimal copyable range-rule example:
 The checked-in example at `config/schema_range_rules.json` shows the same
 pattern applied to multiple numeric columns.
 
+`regex`, `min_length`, and `max_length` are also supported only inside
+`column_rules`. In this version they only apply to non-numeric columns, so a
+column using them should usually set `numeric: false` explicitly. `regex` uses
+full-string matching with Python regular expressions. `min_length` and
+`max_length` can be used independently, and only when both are present does the
+schema require `min_length <= max_length`. Present values that fail the regex
+are recorded under `regex_mismatches`; present values shorter than
+`min_length` or longer than `max_length` are recorded under
+`length_violations`. Missing values do not participate, literal empty fields
+already excluded by `allow_empty_string: true` for that same column do not
+participate, and no trimming, case-folding, or other normalization is applied.
+
+Minimal copyable string-rule example:
+
+```json
+{
+  "id_column": "sample_id",
+  "column_rules": {
+    "sample_id": {
+      "required": true
+    },
+    "CODE": {
+      "numeric": false,
+      "regex": "^[A-Z]{2}-[0-9]{3}$",
+      "min_length": 6,
+      "max_length": 6
+    }
+  }
+}
+```
+
 If the schema JSON is malformed or any schema field has the wrong shape, the
 CLI exits before reading input tables or writing outputs and prints a clear
 `Error:` message to stderr. Non-standard JSON constants such as `NaN` and
@@ -308,7 +356,8 @@ The Markdown report also includes a per-file missingness table with:
 
 ## Reproducibility Notes
 
-- `collect_input_files()` processes directory inputs in sorted path order
+- `collect_input_files()` processes directory inputs in sorted path order, and
+  directory-mode `batch_summary.tsv` preserves that order
 - the helper scripts run the project from the repository root
 - Markdown, JSON, and TSV outputs are written as UTF-8 with explicit `\n` line endings
 - issue detail TSV files are written in a stable sorted order

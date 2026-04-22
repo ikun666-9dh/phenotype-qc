@@ -1,0 +1,8 @@
+{
+    "id_column": "sample_id",
+    "column_rules": {
+        "PH": {
+            "regex": "^[A-Z]{2}$"
+        }
+    }
+}

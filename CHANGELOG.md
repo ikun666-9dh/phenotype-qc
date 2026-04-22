@@ -14,3 +14,8 @@ This project keeps a short manual changelog for the current checked-in milestone
 - Added machine-readable summary status fields plus top-level `tool_version`
   (`0.1.0`) and `summary_schema_version` (`1`) metadata for automation and
   batch processing.
+- Added a compact directory-mode `batch_summary.tsv` derived from per-file
+  summary data for automation-friendly batch runs.
+- Added narrow non-numeric string validation in `column_rules` with `regex`,
+  `min_length`, and `max_length`, plus separate `regex_mismatches` and
+  `length_violations` QC categories.

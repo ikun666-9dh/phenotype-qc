@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import subprocess
 import sys
@@ -7,10 +8,29 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+FIXTURES_DIR = ROOT / "tests" / "fixtures"
 
 
 EXPECTED_TOOL_VERSION = "0.1.0"
 EXPECTED_SUMMARY_SCHEMA_VERSION = "1"
+EXPECTED_BATCH_SUMMARY_COLUMNS = [
+    "source_file",
+    "status",
+    "has_qc_issues",
+    "row_count",
+    "missing_required_columns",
+    "missing_values",
+    "duplicate_sample_ids",
+    "duplicate_column_values",
+    "out_of_range_values",
+    "non_numeric_values",
+    "invalid_allowed_values",
+    "regex_mismatches",
+    "length_violations",
+    "missing_rate_threshold_violations",
+    "phenotype_ids_missing_from_genotype",
+    "genotype_ids_missing_from_phenotype",
+]
 
 
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -65,9 +85,26 @@ def build_column_rules_schema() -> dict[str, object]:
     }
 
 
+def build_string_rules_schema() -> dict[str, object]:
+    return {
+        "id_column": "sample_id",
+        "column_rules": {
+            "sample_id": {"required": True},
+            "CODE": {"numeric": False},
+        },
+    }
+
+
 def write_column_rules_schema(path: Path) -> None:
     path.write_text(
         json.dumps(build_column_rules_schema()),
+        encoding="utf-8",
+    )
+
+
+def write_fixture_schema(path: Path, fixture_name: str) -> None:
+    path.write_text(
+        (FIXTURES_DIR / fixture_name).read_text(encoding="utf-8"),
         encoding="utf-8",
     )
 
@@ -77,12 +114,60 @@ def assert_summary_version_metadata(summary: dict[str, object]) -> None:
     assert summary["summary_schema_version"] == EXPECTED_SUMMARY_SCHEMA_VERSION
 
 
+def read_tsv_rows(path: Path) -> tuple[list[str], list[dict[str, str]]]:
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        fieldnames = list(reader.fieldnames or [])
+        rows = list(reader)
+    return fieldnames, rows
+
+
+def build_expected_batch_summary_rows(
+    summary: dict[str, object],
+) -> list[dict[str, str]]:
+    rows = []
+    for file_summary in summary["files"]:
+        issue_counts = file_summary["issue_counts"]
+        rows.append(
+            {
+                "source_file": file_summary["source_file"],
+                "status": file_summary["status"],
+                "has_qc_issues": str(file_summary["has_qc_issues"]),
+                "row_count": str(file_summary["row_count"]),
+                "missing_required_columns": str(
+                    issue_counts["missing_required_columns"]
+                ),
+                "missing_values": str(issue_counts["missing_values"]),
+                "duplicate_sample_ids": str(issue_counts["duplicate_sample_ids"]),
+                "duplicate_column_values": str(
+                    issue_counts["duplicate_column_values"]
+                ),
+                "out_of_range_values": str(issue_counts["out_of_range_values"]),
+                "non_numeric_values": str(issue_counts["non_numeric_values"]),
+                "invalid_allowed_values": str(issue_counts["invalid_allowed_values"]),
+                "regex_mismatches": str(issue_counts["regex_mismatches"]),
+                "length_violations": str(issue_counts["length_violations"]),
+                "missing_rate_threshold_violations": str(
+                    issue_counts["missing_rate_threshold_violations"]
+                ),
+                "phenotype_ids_missing_from_genotype": str(
+                    issue_counts["phenotype_ids_missing_from_genotype"]
+                ),
+                "genotype_ids_missing_from_phenotype": str(
+                    issue_counts["genotype_ids_missing_from_phenotype"]
+                ),
+            }
+        )
+    return rows
+
+
 def test_successful_run_without_qc_issues_returns_zero(tmp_path: Path) -> None:
     input_path = tmp_path / "clean.tsv"
     schema_path = tmp_path / "schema.json"
     output_root = ROOT / "reports" / "pytest" / tmp_path.name / "clean-success"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
+    batch_summary_path = output_root / "batch_summary.tsv"
     detail_dir = output_root / "issues"
 
     input_path.write_text(
@@ -109,6 +194,7 @@ def test_successful_run_without_qc_issues_returns_zero(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert report_path.exists()
     assert summary_path.exists()
+    assert not batch_summary_path.exists()
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     assert_summary_version_metadata(summary)
@@ -810,6 +896,333 @@ def test_allow_empty_string_changes_only_blank_issue_from_exit_two_to_zero(
     assert with_allow_result.returncode == 0, with_allow_result.stderr
 
 
+def test_string_rules_clean_success_when_values_match_regex_and_length(
+    tmp_path: Path,
+) -> None:
+    input_path = tmp_path / "string_rules_clean.tsv"
+    schema_path = tmp_path / "string_rules_clean_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "string-rules-clean"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tCODE\n"
+        "S1\tAB-123\n"
+        "S2\tZX-999\n",
+        encoding="utf-8",
+    )
+    schema = build_string_rules_schema()
+    schema["column_rules"]["CODE"].update(  # type: ignore[index]
+        {
+            "regex": "^[A-Z]{2}-[0-9]{3}$",
+            "min_length": 6,
+            "max_length": 6,
+        }
+    )
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    regex_mismatches = (
+        detail_dir / "regex_mismatches.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+    length_violations = (
+        detail_dir / "length_violations.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+
+    assert summary["status"] == "clean"
+    assert file_summary["issue_counts"]["regex_mismatches"] == 0
+    assert file_summary["issue_counts"]["length_violations"] == 0
+    assert summary["totals"]["issue_counts"]["regex_mismatches"] == 0
+    assert summary["totals"]["issue_counts"]["length_violations"] == 0
+    assert regex_mismatches == ["source_file\tcolumn\trow\tvalue\tregex"]
+    assert length_violations == [
+        "source_file\tcolumn\trow\tvalue\tlength\tmin_length\tmax_length"
+    ]
+
+
+def test_regex_mismatch_returns_two_and_writes_detail_rows(tmp_path: Path) -> None:
+    input_path = tmp_path / "regex_mismatch.tsv"
+    schema_path = tmp_path / "regex_mismatch_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "regex-mismatch"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tCODE\n"
+        "S1\tAB-123\n"
+        "S2\tbad123\n",
+        encoding="utf-8",
+    )
+    schema = build_string_rules_schema()
+    schema["column_rules"]["CODE"]["regex"] = "^[A-Z]{2}-[0-9]{3}$"  # type: ignore[index]
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 2, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    regex_mismatches = (
+        detail_dir / "regex_mismatches.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+    parts = regex_mismatches[1].split("\t")
+
+    assert regex_mismatches[0] == "source_file\tcolumn\trow\tvalue\tregex"
+    assert file_summary["issue_counts"]["regex_mismatches"] == 1
+    assert summary["totals"]["issue_counts"]["regex_mismatches"] == 1
+    assert parts[0] == "regex_mismatch.tsv"
+    assert parts[1] == "CODE"
+    assert parts[2] == "2"
+    assert parts[3] == "bad123"
+    assert parts[4] == "^[A-Z]{2}-[0-9]{3}$"
+
+
+def test_min_length_violation_is_reported(tmp_path: Path) -> None:
+    input_path = tmp_path / "min_length_violation.tsv"
+    schema_path = tmp_path / "min_length_violation_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "min-length-violation"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tCODE\n"
+        "S1\tAB\n"
+        "S2\tABCD\n",
+        encoding="utf-8",
+    )
+    schema = build_string_rules_schema()
+    schema["column_rules"]["CODE"]["min_length"] = 3  # type: ignore[index]
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 2, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    length_violations = (
+        detail_dir / "length_violations.tsv"
+    ).read_text(encoding="utf-8").splitlines()
+    parts = length_violations[1].split("\t")
+
+    assert length_violations[0] == "source_file\tcolumn\trow\tvalue\tlength\tmin_length\tmax_length"
+    assert file_summary["issue_counts"]["length_violations"] == 1
+    assert summary["totals"]["issue_counts"]["length_violations"] == 1
+    assert parts[0] == "min_length_violation.tsv"
+    assert parts[1] == "CODE"
+    assert parts[2] == "1"
+    assert parts[3] == "AB"
+    assert parts[4] == "2"
+    assert parts[5] == "3"
+    assert parts[6] == ""
+
+
+def test_max_length_violation_is_reported(tmp_path: Path) -> None:
+    input_path = tmp_path / "max_length_violation.tsv"
+    schema_path = tmp_path / "max_length_violation_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "max-length-violation"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tCODE\n"
+        "S1\tABCDE\n"
+        "S2\tAB\n",
+        encoding="utf-8",
+    )
+    schema = build_string_rules_schema()
+    schema["column_rules"]["CODE"]["max_length"] = 4  # type: ignore[index]
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 2, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    length_violations = (
+        detail_dir / "length_violations.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+    parts = length_violations[1].split("\t")
+
+    assert file_summary["issue_counts"]["length_violations"] == 1
+    assert summary["totals"]["issue_counts"]["length_violations"] == 1
+    assert parts[0] == "max_length_violation.tsv"
+    assert parts[1] == "CODE"
+    assert parts[2] == "1"
+    assert parts[3] == "ABCDE"
+    assert parts[4] == "5"
+    assert parts[5] == ""
+    assert parts[6] == "4"
+
+
+def test_combined_min_and_max_length_rules_report_both_sides(tmp_path: Path) -> None:
+    input_path = tmp_path / "combined_length_rules.tsv"
+    schema_path = tmp_path / "combined_length_rules_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "combined-length-rules"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tCODE\n"
+        "S1\tA\n"
+        "S2\tABCD\n"
+        "S3\tABCDEFG\n",
+        encoding="utf-8",
+    )
+    schema = build_string_rules_schema()
+    schema["column_rules"]["CODE"].update(  # type: ignore[index]
+        {
+            "min_length": 2,
+            "max_length": 5,
+        }
+    )
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 2, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    length_violations = (
+        detail_dir / "length_violations.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+
+    assert file_summary["issue_counts"]["length_violations"] == 2
+    assert summary["totals"]["issue_counts"]["length_violations"] == 2
+    assert len(length_violations) == 3
+    assert length_violations[1].split("\t")[3] == "A"
+    assert length_violations[2].split("\t")[3] == "ABCDEFG"
+
+
+def test_string_rules_allow_empty_string_true_blanks_do_not_participate(
+    tmp_path: Path,
+) -> None:
+    input_path = tmp_path / "string_rules_allow_empty_string.tsv"
+    schema_path = tmp_path / "string_rules_allow_empty_string_schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "string-rules-allow-empty-string"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tCODE\n"
+        "S1\t\n"
+        "S2\tAB-123\n",
+        encoding="utf-8",
+    )
+    schema = build_string_rules_schema()
+    schema["column_rules"]["CODE"].update(  # type: ignore[index]
+        {
+            "allow_empty_string": True,
+            "regex": "^[A-Z]{2}-[0-9]{3}$",
+            "min_length": 6,
+            "max_length": 6,
+        }
+    )
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    regex_mismatches = (
+        detail_dir / "regex_mismatches.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+    length_violations = (
+        detail_dir / "length_violations.tsv"
+    ).read_text(encoding="utf-8").strip().splitlines()
+
+    assert summary["status"] == "clean"
+    assert file_summary["issue_counts"]["missing_values"] == 0
+    assert file_summary["issue_counts"]["regex_mismatches"] == 0
+    assert file_summary["issue_counts"]["length_violations"] == 0
+    assert regex_mismatches == ["source_file\tcolumn\trow\tvalue\tregex"]
+    assert length_violations == [
+        "source_file\tcolumn\trow\tvalue\tlength\tmin_length\tmax_length"
+    ]
+
+
 def test_unique_column_rule_ignores_missing_values(tmp_path: Path) -> None:
     input_path = tmp_path / "unique_missing_values.tsv"
     schema_path = tmp_path / "unique_missing_values_schema.json"
@@ -1479,6 +1892,51 @@ def test_schema_rejects_non_boolean_allow_empty_string_column_rule(tmp_path: Pat
     assert "Schema field 'column_rules.PH.allow_empty_string' must be a boolean." in result.stderr
 
 
+def test_schema_rejects_non_string_regex_column_rule(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-regex-type" / "report.md"
+
+    write_example_input(input_path)
+    write_fixture_schema(schema_path, "bad_regex_type.json")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema field 'column_rules.CODE.regex' must be a string." in result.stderr
+
+
+def test_schema_rejects_invalid_regex_pattern(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-regex-pattern" / "report.md"
+
+    write_example_input(input_path)
+    write_fixture_schema(schema_path, "bad_regex_pattern.json")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert (
+        "Schema field 'column_rules.CODE.regex' must be a valid regular expression."
+        in result.stderr
+    )
+
+
 def test_schema_rejects_non_boolean_unique_column_rule(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
@@ -1544,6 +2002,30 @@ def test_schema_rejects_boolean_min_column_rule(tmp_path: Path) -> None:
     )
 
 
+def test_schema_rejects_negative_min_length_column_rule(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-min-length" / "report.md"
+
+    write_example_input(input_path)
+    write_fixture_schema(schema_path, "bad_min_length_negative.json")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert (
+        "Schema field 'column_rules.CODE.min_length' must be a non-negative integer."
+        in result.stderr
+    )
+
+
 def test_schema_rejects_non_numeric_max_column_rule(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
@@ -1575,6 +2057,30 @@ def test_schema_rejects_non_numeric_max_column_rule(tmp_path: Path) -> None:
     assert "Schema field 'column_rules.PH.max' must be a finite number." in result.stderr
 
 
+def test_schema_rejects_non_integer_max_length_column_rule(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-max-length" / "report.md"
+
+    write_example_input(input_path)
+    write_fixture_schema(schema_path, "bad_max_length_float.json")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert (
+        "Schema field 'column_rules.CODE.max_length' must be a non-negative integer."
+        in result.stderr
+    )
+
+
 def test_schema_rejects_column_rule_min_greater_than_max(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
@@ -1604,6 +2110,32 @@ def test_schema_rejects_column_rule_min_greater_than_max(tmp_path: Path) -> None
 
     assert result.returncode == 1
     assert "Schema field 'column_rules.PH' must satisfy min <= max." in result.stderr
+
+
+def test_schema_rejects_column_rule_min_length_greater_than_max_length(
+    tmp_path: Path,
+) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-length-order" / "report.md"
+
+    write_example_input(input_path)
+    write_fixture_schema(schema_path, "bad_length_order.json")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert (
+        "Schema field 'column_rules.CODE' must satisfy min_length <= max_length."
+        in result.stderr
+    )
 
 
 def test_schema_rejects_unique_on_active_id_column(tmp_path: Path) -> None:
@@ -1689,6 +2221,28 @@ def test_schema_allows_false_unique_on_active_id_column(tmp_path: Path) -> None:
     assert file_summary["issue_counts"]["duplicate_sample_ids"] == 2
     assert file_summary["issue_counts"]["duplicate_column_values"] == 0
     assert len(duplicate_column_values) == 1
+
+
+def test_schema_rejects_string_rules_on_effective_numeric_column(tmp_path: Path) -> None:
+    input_path = tmp_path / "example.tsv"
+    schema_path = tmp_path / "schema.json"
+    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-string-rule-numeric" / "report.md"
+
+    write_example_input(input_path)
+    write_fixture_schema(schema_path, "bad_string_rule_numeric_column.json")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+    )
+
+    assert result.returncode == 1
+    assert "Schema field 'column_rules.PH.regex' is not allowed" in result.stderr
+    assert "numeric after applying schema defaults and overrides" in result.stderr
 
 
 def test_schema_rejects_non_numeric_column_rule_missing_rate_threshold(tmp_path: Path) -> None:
@@ -2267,6 +2821,7 @@ def test_directory_mode_aggregates_files(tmp_path: Path) -> None:
     output_root = ROOT / "reports" / "pytest" / tmp_path.name / "batch"
     report_path = output_root / "batch_report.md"
     summary_path = output_root / "batch_summary.json"
+    batch_summary_path = output_root / "batch_summary.tsv"
     detail_dir = output_root / "issues"
 
     batch_dir.mkdir(parents=True)
@@ -2303,6 +2858,8 @@ def test_directory_mode_aggregates_files(tmp_path: Path) -> None:
     assert result.returncode == 2, result.stderr
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert batch_summary_path.exists()
+    batch_summary_columns, batch_summary_rows = read_tsv_rows(batch_summary_path)
     genotype_missing = (
         detail_dir / "genotype_ids_missing_from_phenotype.tsv"
     ).read_text(encoding="utf-8")
@@ -2329,6 +2886,8 @@ def test_directory_mode_aggregates_files(tmp_path: Path) -> None:
     assert files_by_source["example.tsv"]["has_qc_issues"] is True
     assert files_by_source["batch/example2.tsv"]["status"] == "clean"
     assert files_by_source["batch/example2.tsv"]["has_qc_issues"] is False
+    assert batch_summary_columns == EXPECTED_BATCH_SUMMARY_COLUMNS
+    assert batch_summary_rows == build_expected_batch_summary_rows(summary)
     assert "source_file" in genotype_missing
     assert "example.tsv" in genotype_missing
 
