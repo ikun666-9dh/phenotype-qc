@@ -66,6 +66,29 @@ The checked-in example data in `data/example.tsv` contains QC findings, so a
 successful example run may legitimately return exit code `2` while still
 writing the normal outputs.
 
+## Release Check
+
+For a one-command pre-merge or pre-tag smoke workflow from the repository
+root, run:
+
+```powershell
+.\scripts\release_check.ps1
+```
+
+The release check uses the selected Python environment consistently, verifies
+`--version`, runs the test suite, runs a single-file demo, runs a
+directory-mode batch demo, and confirms these fixed outputs under
+`.\reports\release_check\`:
+
+- `single/report.md`
+- `single/summary.json`
+- `batch/report.md`
+- `batch/summary.json`
+- `batch/batch_summary.tsv`
+
+Like the other helper scripts, it prefers the installed `phenotype-qc` entry
+point when available and otherwise falls back to `python -m phenotype_qc`.
+
 ## v0.2 CLI
 
 After installation, the shortest path is the console script:
@@ -192,6 +215,52 @@ Directory-mode runs also write a compact `batch_summary.tsv` with one row per
 processed file. Its columns mirror each file entry's `status`,
 `has_qc_issues`, `row_count`, and `issue_counts` data from `summary.json`.
 Single-file runs do not create this extra batch-only TSV.
+
+## Automation Consumption
+
+For a fixed directory-mode demo against the checked-in sample inputs, run:
+
+```powershell
+.\scripts\run_batch_demo.ps1
+```
+
+This writes deterministic demo outputs under `.\reports\batch_demo\` and keeps
+the CLI exit code unchanged.
+
+For PowerShell automation, treat exit code `1` as an execution failure and
+exit code `2` as a successful run that wrote outputs but recorded QC findings:
+
+```powershell
+.\scripts\run_batch_demo.ps1
+
+if ($LASTEXITCODE -eq 1) {
+  throw "phenotype_qc failed before completing."
+}
+
+if ($LASTEXITCODE -eq 2) {
+  Write-Host "QC findings were recorded."
+}
+```
+
+Read `summary.json` with `ConvertFrom-Json`:
+
+```powershell
+$summary = Get-Content .\reports\batch_demo\batch_summary.json -Raw | ConvertFrom-Json
+$summary.status
+$summary.tool_version
+$summary.files_with_qc_issues
+$summary.files | Select-Object source_file, status, has_qc_issues
+```
+
+Read `batch_summary.tsv` for one row per processed input file:
+
+```powershell
+$batchRows = Import-Csv .\reports\batch_demo\batch_summary.tsv -Delimiter "`t"
+$batchRows | Select-Object source_file, status, has_qc_issues, row_count
+```
+
+`batch_summary.tsv` is generated only for directory inputs, including the
+checked-in batch demo. Single-file runs do not create it.
 
 See [CHANGELOG.md](CHANGELOG.md) for a short summary of the current milestone.
 

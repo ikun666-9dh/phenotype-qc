@@ -240,3 +240,150 @@ def test_run_example_script_prefers_console_script_when_available(tmp_path: Path
     assert report_path.exists()
     assert summary_path.exists()
     assert (detail_dir / "missing_rate_threshold_violations.tsv").exists()
+
+
+def test_run_batch_demo_script_writes_fixed_outputs(tmp_path: Path) -> None:
+    output_root = ROOT / "reports" / "batch_demo"
+    report_path = output_root / "batch_report.md"
+    summary_path = output_root / "batch_summary.json"
+    column_summary_path = output_root / "batch_summary_columns.tsv"
+    batch_summary_path = output_root / "batch_summary.tsv"
+    detail_dir = output_root / "issues"
+
+    result = run_powershell_script(
+        "run_batch_demo.ps1",
+        "-PythonExecutable",
+        sys.executable,
+        cwd=tmp_path,
+    )
+
+    assert result.returncode == 2, result.stderr
+    assert report_path.exists()
+    assert summary_path.exists()
+    assert column_summary_path.exists()
+    assert batch_summary_path.exists()
+    assert (detail_dir / "missing_rate_threshold_violations.tsv").exists()
+    assert f"Batch demo report: {report_path}" in result.stdout
+    assert f"Batch demo summary: {summary_path}" in result.stdout
+    assert f"Batch demo batch summary: {batch_summary_path}" in result.stdout
+    assert f"Batch demo detail directory: {detail_dir}" in result.stdout
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+
+    assert summary["files_processed"] == 2
+    assert summary["summary_path"] == str(summary_path)
+    assert summary["column_summary_path"] == str(column_summary_path)
+    assert summary["status"] == "qc_issues"
+    assert summary["has_qc_issues"] is True
+
+
+def test_run_batch_demo_script_prefers_console_script_when_available(
+    tmp_path: Path,
+) -> None:
+    wrapper_dir = tmp_path / "bin"
+    output_root = ROOT / "reports" / "batch_demo"
+    summary_path = output_root / "batch_summary.json"
+    batch_summary_path = output_root / "batch_summary.tsv"
+    marker = "USING_FAKE_BATCH_DEMO_ENTRYPOINT"
+
+    wrapper_dir.mkdir()
+    (wrapper_dir / "python-fallback.cmd").write_text(
+        "@echo off\r\n"
+        f"\"{sys.executable}\" %*\r\n",
+        encoding="utf-8",
+    )
+    (wrapper_dir / "phenotype-qc.cmd").write_text(
+        "@echo off\r\n"
+        f"echo {marker}\r\n"
+        f"set \"PYTHONPATH={ROOT / 'src'};%PYTHONPATH%\"\r\n"
+        f"\"{sys.executable}\" -m phenotype_qc %*\r\n",
+        encoding="utf-8",
+    )
+
+    env = os.environ.copy()
+    env["PATH"] = str(wrapper_dir) + os.pathsep + env.get("PATH", "")
+
+    result = run_powershell_script(
+        "run_batch_demo.ps1",
+        "-PythonExecutable",
+        "python-fallback",
+        cwd=tmp_path,
+        env=env,
+    )
+
+    assert result.returncode == 2, result.stderr
+    assert marker in result.stdout
+    assert summary_path.exists()
+    assert batch_summary_path.exists()
+
+
+def test_release_check_script_writes_expected_outputs_when_tests_are_skipped(
+    tmp_path: Path,
+) -> None:
+    output_root = ROOT / "reports" / "release_check"
+    single_report_path = output_root / "single" / "report.md"
+    single_summary_path = output_root / "single" / "summary.json"
+    batch_report_path = output_root / "batch" / "report.md"
+    batch_summary_path = output_root / "batch" / "summary.json"
+    batch_batch_summary_path = output_root / "batch" / "batch_summary.tsv"
+
+    result = run_powershell_script(
+        "release_check.ps1",
+        "-PythonExecutable",
+        sys.executable,
+        "-SkipTests",
+        cwd=tmp_path,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert single_report_path.exists()
+    assert single_summary_path.exists()
+    assert batch_report_path.exists()
+    assert batch_summary_path.exists()
+    assert batch_batch_summary_path.exists()
+    assert "Release check passed." in result.stdout
+    assert f"Single-file report: {single_report_path}" in result.stdout
+    assert f"Batch batch summary: {batch_batch_summary_path}" in result.stdout
+
+
+def test_release_check_script_prefers_console_script_when_available(
+    tmp_path: Path,
+) -> None:
+    wrapper_dir = tmp_path / "bin"
+    output_root = ROOT / "reports" / "release_check"
+    single_summary_path = output_root / "single" / "summary.json"
+    batch_summary_path = output_root / "batch" / "summary.json"
+    batch_batch_summary_path = output_root / "batch" / "batch_summary.tsv"
+    marker = "USING_FAKE_RELEASE_CHECK_ENTRYPOINT"
+
+    wrapper_dir.mkdir()
+    (wrapper_dir / "python-fallback.cmd").write_text(
+        "@echo off\r\n"
+        f"\"{sys.executable}\" %*\r\n",
+        encoding="utf-8",
+    )
+    (wrapper_dir / "phenotype-qc.cmd").write_text(
+        "@echo off\r\n"
+        f"echo {marker}\r\n"
+        f"set \"PYTHONPATH={ROOT / 'src'};%PYTHONPATH%\"\r\n"
+        f"\"{sys.executable}\" -m phenotype_qc %*\r\n",
+        encoding="utf-8",
+    )
+
+    env = os.environ.copy()
+    env["PATH"] = str(wrapper_dir) + os.pathsep + env.get("PATH", "")
+
+    result = run_powershell_script(
+        "release_check.ps1",
+        "-PythonExecutable",
+        "python-fallback",
+        "-SkipTests",
+        cwd=tmp_path,
+        env=env,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert marker in result.stdout
+    assert single_summary_path.exists()
+    assert batch_summary_path.exists()
+    assert batch_batch_summary_path.exists()

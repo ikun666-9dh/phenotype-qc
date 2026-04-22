@@ -22,3 +22,10 @@ This project keeps a short manual changelog for the current checked-in milestone
 - Added a standard `--version` flag and polished installed-user entry points,
   including `run_example.ps1` preferring `phenotype-qc` and falling back to
   `python -m phenotype_qc`.
+- Added `run_batch_demo.ps1` plus concise PowerShell automation-consumption
+  docs for exit-code handling, `summary.json`, and directory-mode
+  `batch_summary.tsv`.
+- Added `release_check.ps1` for a one-command release smoke workflow that
+  verifies `--version`, runs the test suite, runs single-file and
+  directory-mode demos, and checks deterministic outputs under
+  `reports/release_check/`.
