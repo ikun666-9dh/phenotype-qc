@@ -32,6 +32,48 @@ EXPECTED_BATCH_SUMMARY_COLUMNS = [
     "phenotype_ids_missing_from_genotype",
     "genotype_ids_missing_from_phenotype",
 ]
+EXPECTED_SUMMARY_TOP_LEVEL_KEYS = {
+    "tool_version",
+    "summary_schema_version",
+    "input",
+    "schema",
+    "sample_list",
+    "status",
+    "has_qc_issues",
+    "files_processed",
+    "files_clean",
+    "files_with_qc_issues",
+    "totals",
+    "files",
+    "summary_path",
+    "column_summary_path",
+}
+EXPECTED_FILE_SUMMARY_KEYS = {
+    "source_file",
+    "delimiter",
+    "row_count",
+    "column_count",
+    "status",
+    "has_qc_issues",
+    "missing_required_columns",
+    "missing_values_by_column",
+    "column_summary",
+    "issue_counts",
+}
+EXPECTED_ISSUE_COUNT_KEYS = {
+    "missing_required_columns",
+    "missing_values",
+    "duplicate_sample_ids",
+    "duplicate_column_values",
+    "non_numeric_values",
+    "out_of_range_values",
+    "invalid_allowed_values",
+    "regex_mismatches",
+    "length_violations",
+    "missing_rate_threshold_violations",
+    "phenotype_ids_missing_from_genotype",
+    "genotype_ids_missing_from_phenotype",
+}
 
 
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -160,6 +202,118 @@ def build_expected_batch_summary_rows(
             }
         )
     return rows
+
+
+def run_single_file_contract_example(tmp_path: Path) -> dict[str, object]:
+    input_path = tmp_path / "contract.tsv"
+    schema_path = tmp_path / "schema.json"
+    sample_list_path = tmp_path / "genotype_ids.txt"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "output-contract-single"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n"
+        "S2\t118.3\t49.0\t0\n",
+        encoding="utf-8",
+    )
+    write_schema(schema_path)
+    sample_list_path.write_text("S1\nS2\n", encoding="utf-8")
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(schema_path),
+        "--sample-list",
+        str(sample_list_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+    return json.loads(summary_path.read_text(encoding="utf-8"))
+
+
+def run_directory_contract_example(
+    tmp_path: Path,
+) -> tuple[dict[str, object], list[str], list[dict[str, str]]]:
+    input_dir = tmp_path / "data"
+    batch_dir = input_dir / "batch"
+    schema_path = tmp_path / "schema.json"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "output-contract-batch"
+    report_path = output_root / "batch_report.md"
+    summary_path = output_root / "batch_summary.json"
+    batch_summary_path = output_root / "batch_summary.tsv"
+    detail_dir = output_root / "issues"
+
+    batch_dir.mkdir(parents=True)
+    (input_dir / "example.tsv").write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n"
+        "S2\t118.3\t49.0\t0\n",
+        encoding="utf-8",
+    )
+    (batch_dir / "example2.tsv").write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S3\t127.8\t54.0\t0\n"
+        "S6\t126.0\t53.8\t1\n",
+        encoding="utf-8",
+    )
+    write_schema(schema_path)
+
+    result = run_cli(
+        "--input",
+        str(input_dir),
+        "--schema",
+        str(schema_path),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    batch_summary_columns, batch_summary_rows = read_tsv_rows(batch_summary_path)
+    return summary, batch_summary_columns, batch_summary_rows
+
+
+def test_summary_json_has_required_top_level_contract_keys(tmp_path: Path) -> None:
+    summary = run_single_file_contract_example(tmp_path)
+
+    assert EXPECTED_SUMMARY_TOP_LEVEL_KEYS.issubset(summary.keys())
+
+
+def test_summary_json_file_entries_have_required_contract_keys(tmp_path: Path) -> None:
+    summary = run_single_file_contract_example(tmp_path)
+
+    assert len(summary["files"]) == 1
+    assert EXPECTED_FILE_SUMMARY_KEYS.issubset(summary["files"][0].keys())
+
+
+def test_summary_json_issue_counts_key_set_is_stable(tmp_path: Path) -> None:
+    summary = run_single_file_contract_example(tmp_path)
+
+    assert set(summary["totals"]["issue_counts"]) == EXPECTED_ISSUE_COUNT_KEYS
+    assert set(summary["files"][0]["issue_counts"]) == EXPECTED_ISSUE_COUNT_KEYS
+
+
+def test_batch_summary_tsv_header_order_matches_output_contract(tmp_path: Path) -> None:
+    summary, batch_summary_columns, batch_summary_rows = run_directory_contract_example(
+        tmp_path
+    )
+
+    assert batch_summary_columns == EXPECTED_BATCH_SUMMARY_COLUMNS
+    assert batch_summary_rows == build_expected_batch_summary_rows(summary)
 
 
 def test_successful_run_without_qc_issues_returns_zero(tmp_path: Path) -> None:
