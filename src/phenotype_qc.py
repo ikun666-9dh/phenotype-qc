@@ -10,6 +10,10 @@ from pathlib import Path
 import pandas as pd
 
 
+TOOL_VERSION = "0.1.0"
+SUMMARY_SCHEMA_VERSION = "1"
+
+
 DETAIL_FILES = {
     "missing_required_columns": {
         "filename": "missing_required_columns.tsv",
@@ -938,6 +942,8 @@ def build_summary(
     files_clean = files_processed - files_with_qc_issues
     has_qc_issues = files_with_qc_issues > 0
     summary = {
+        "tool_version": TOOL_VERSION,
+        "summary_schema_version": SUMMARY_SCHEMA_VERSION,
         "input": str(input_path),
         "schema": schema_path,
         "sample_list": sample_list_path,

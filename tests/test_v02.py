@@ -9,6 +9,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+EXPECTED_TOOL_VERSION = "0.1.0"
+EXPECTED_SUMMARY_SCHEMA_VERSION = "1"
+
+
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(ROOT / "src" / "phenotype_qc.py"), *args],
@@ -68,6 +72,11 @@ def write_column_rules_schema(path: Path) -> None:
     )
 
 
+def assert_summary_version_metadata(summary: dict[str, object]) -> None:
+    assert summary["tool_version"] == EXPECTED_TOOL_VERSION
+    assert summary["summary_schema_version"] == EXPECTED_SUMMARY_SCHEMA_VERSION
+
+
 def test_successful_run_without_qc_issues_returns_zero(tmp_path: Path) -> None:
     input_path = tmp_path / "clean.tsv"
     schema_path = tmp_path / "schema.json"
@@ -102,6 +111,7 @@ def test_successful_run_without_qc_issues_returns_zero(tmp_path: Path) -> None:
     assert summary_path.exists()
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert_summary_version_metadata(summary)
     assert summary["status"] == "clean"
     assert summary["has_qc_issues"] is False
     assert summary["files_clean"] == 1
@@ -146,6 +156,7 @@ def test_successful_run_with_qc_issues_returns_two_and_writes_outputs(tmp_path: 
     assert (detail_dir / "missing_rate_threshold_violations.tsv").exists()
 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert_summary_version_metadata(summary)
     assert summary["status"] == "qc_issues"
     assert summary["has_qc_issues"] is True
     assert summary["files_clean"] == 0
@@ -2299,6 +2310,7 @@ def test_directory_mode_aggregates_files(tmp_path: Path) -> None:
         file_summary["source_file"]: file_summary for file_summary in summary["files"]
     }
 
+    assert_summary_version_metadata(summary)
     assert summary["status"] == "qc_issues"
     assert summary["has_qc_issues"] is True
     assert summary["files_processed"] == 2

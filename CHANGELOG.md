@@ -1,0 +1,16 @@
+# Changelog
+
+This project keeps a short manual changelog for the current checked-in milestone.
+
+## 0.1.0
+
+- Added reproducible PowerShell setup, test, and example-run scripts under `scripts/`.
+- Hardened schema validation and user-facing schema error handling.
+- Added `column_rules` support for per-column validation behavior.
+- Added `allow_empty_string` for column-scoped allowed blank handling.
+- Added `unique` for non-ID column duplicate checks.
+- Added numeric `min` and `max` range checks for numeric `column_rules` columns.
+- Kept exit codes stable: `0` for clean success, `1` for execution failure, and `2` for successful runs with QC findings.
+- Added machine-readable summary status fields plus top-level `tool_version`
+  (`0.1.0`) and `summary_schema_version` (`1`) metadata for automation and
+  batch processing.
