@@ -19,6 +19,12 @@ This creates `.\.venv`, installs the pinned dependencies, and installs the
 project in editable mode so both `python -m phenotype_qc` and `phenotype-qc`
 work from that environment.
 
+The shortest installed check is:
+
+```powershell
+phenotype-qc --version
+```
+
 For a manual editable install in an existing environment:
 
 ```powershell
@@ -46,6 +52,9 @@ Run the checked-in example data with fixed outputs under `reports/example/`:
 .\scripts\run_example.ps1
 ```
 
+The example script prefers the installed `phenotype-qc` command when it can
+find it, and otherwise falls back to `python -m phenotype_qc`.
+
 After the example run, you should have:
 
 - `reports/example/report.md`
@@ -59,11 +68,13 @@ writing the normal outputs.
 
 ## v0.2 CLI
 
-After installation, run the CLI on a single file with schema and genotype
-sample list support as a module:
+After installation, the shortest path is the console script:
 
 ```powershell
-python -m phenotype_qc `
+phenotype-qc `
+  --version
+
+phenotype-qc `
   --input .\data\example.tsv `
   --schema .\config\schema.json `
   --sample-list .\data\genotype_ids.txt `
@@ -72,10 +83,10 @@ python -m phenotype_qc `
   --detail-dir .\reports\issues
 ```
 
-The equivalent console-script form is:
+If the console script is unavailable, the equivalent module form is:
 
 ```powershell
-phenotype-qc `
+python -m phenotype_qc `
   --input .\data\example.tsv `
   --schema .\config\schema.json `
   --sample-list .\data\genotype_ids.txt `

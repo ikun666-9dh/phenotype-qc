@@ -19,3 +19,6 @@ This project keeps a short manual changelog for the current checked-in milestone
 - Added narrow non-numeric string validation in `column_rules` with `regex`,
   `min_length`, and `max_length`, plus separate `regex_mismatches` and
   `length_violations` QC categories.
+- Added a standard `--version` flag and polished installed-user entry points,
+  including `run_example.ps1` preferring `phenotype-qc` and falling back to
+  `python -m phenotype_qc`.

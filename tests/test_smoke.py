@@ -50,6 +50,30 @@ def read_source_version() -> str:
     return namespace["__version__"]
 
 
+def test_module_version_flag_prints_source_version() -> None:
+    version = read_source_version()
+
+    result = run_module_cli("--version")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == version
+    assert result.stderr == ""
+
+
+def test_direct_and_module_version_flags_match_single_source_version() -> None:
+    version = read_source_version()
+
+    direct_result = run_cli("--version")
+    module_result = run_module_cli("--version")
+
+    assert direct_result.returncode == 0, direct_result.stderr
+    assert module_result.returncode == 0, module_result.stderr
+    assert direct_result.stdout.strip() == version
+    assert module_result.stdout.strip() == version
+    assert direct_result.stderr == ""
+    assert module_result.stderr == ""
+
+
 def test_legacy_out_still_writes_companion_outputs(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     report_path = ROOT / "reports" / "pytest" / tmp_path.name / "report.md"
@@ -124,7 +148,7 @@ def test_module_exports_the_single_source_version() -> None:
         [
             sys.executable,
             "-c",
-            "import phenotype_qc; print(phenotype_qc.__version__); print(phenotype_qc.TOOL_VERSION)",
+            "import phenotype_qc, phenotype_qc_version; print(phenotype_qc.__version__); print(phenotype_qc.TOOL_VERSION); print(phenotype_qc_version.__version__)",
         ],
         capture_output=True,
         text=True,
@@ -134,4 +158,4 @@ def test_module_exports_the_single_source_version() -> None:
     )
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines() == [version, version]
+    assert result.stdout.strip().splitlines() == [version, version, version]

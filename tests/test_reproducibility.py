@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import json
 import subprocess
 import sys
@@ -23,6 +24,7 @@ def run_powershell_script(
     script_name: str,
     *args: str,
     cwd: Path | None = None,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
@@ -38,6 +40,7 @@ def run_powershell_script(
         text=True,
         check=False,
         cwd=cwd or ROOT,
+        env=env,
     )
 
 
@@ -191,3 +194,49 @@ def test_run_example_script_writes_expected_outputs(tmp_path: Path) -> None:
     assert summary["input"].endswith("data\\example.tsv") or summary["input"].endswith(
         "data/example.tsv"
     )
+
+
+def test_run_example_script_prefers_console_script_when_available(tmp_path: Path) -> None:
+    wrapper_dir = tmp_path / "bin"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "example-script-console"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+    marker = "USING_FAKE_PHENOTYPE_QC_ENTRYPOINT"
+
+    wrapper_dir.mkdir()
+    (wrapper_dir / "python-fallback.cmd").write_text(
+        "@echo off\r\n"
+        f"\"{sys.executable}\" %*\r\n",
+        encoding="utf-8",
+    )
+    (wrapper_dir / "phenotype-qc.cmd").write_text(
+        "@echo off\r\n"
+        f"echo {marker}\r\n"
+        f"set \"PYTHONPATH={ROOT / 'src'};%PYTHONPATH%\"\r\n"
+        f"\"{sys.executable}\" -m phenotype_qc %*\r\n",
+        encoding="utf-8",
+    )
+
+    env = os.environ.copy()
+    env["PATH"] = str(wrapper_dir) + os.pathsep + env.get("PATH", "")
+
+    result = run_powershell_script(
+        "run_example.ps1",
+        "-PythonExecutable",
+        "python-fallback",
+        "-ReportOut",
+        str(report_path),
+        "-SummaryOut",
+        str(summary_path),
+        "-DetailDir",
+        str(detail_dir),
+        cwd=tmp_path,
+        env=env,
+    )
+
+    assert result.returncode == 2, result.stderr
+    assert marker in result.stdout
+    assert report_path.exists()
+    assert summary_path.exists()
+    assert (detail_dir / "missing_rate_threshold_violations.tsv").exists()

@@ -137,6 +137,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Validate phenotype/sample tables and write report outputs."
     )
+    parser.add_argument("--version", action="version", version=TOOL_VERSION)
     parser.add_argument("--input", required=True, help="Path to a CSV/TSV file or a directory.")
     parser.add_argument("--schema", help="Optional schema JSON path.")
     parser.add_argument("--sample-list", help="Optional genotype sample list path.")
