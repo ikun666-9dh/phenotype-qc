@@ -104,6 +104,10 @@ def test_successful_run_without_qc_issues_returns_zero(tmp_path: Path) -> None:
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     assert summary["status"] == "clean"
     assert summary["has_qc_issues"] is False
+    assert summary["files_clean"] == 1
+    assert summary["files_with_qc_issues"] == 0
+    assert summary["files"][0]["status"] == "clean"
+    assert summary["files"][0]["has_qc_issues"] is False
     assert all(count == 0 for count in summary["totals"]["issue_counts"].values())
 
 
@@ -144,6 +148,10 @@ def test_successful_run_with_qc_issues_returns_two_and_writes_outputs(tmp_path: 
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     assert summary["status"] == "qc_issues"
     assert summary["has_qc_issues"] is True
+    assert summary["files_clean"] == 0
+    assert summary["files_with_qc_issues"] == 1
+    assert summary["files"][0]["status"] == "qc_issues"
+    assert summary["files"][0]["has_qc_issues"] is True
     assert summary["totals"]["issue_counts"]["missing_values"] == 1
     assert summary["totals"]["issue_counts"]["missing_rate_threshold_violations"] == 1
 
@@ -2264,7 +2272,7 @@ def test_directory_mode_aggregates_files(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     write_schema(schema_path)
-    sample_list_path.write_text("S1\nS2\nS3\nS4\n", encoding="utf-8")
+    sample_list_path.write_text("S3\nS6\n", encoding="utf-8")
 
     result = run_cli(
         "--input",
@@ -2287,14 +2295,30 @@ def test_directory_mode_aggregates_files(tmp_path: Path) -> None:
     genotype_missing = (
         detail_dir / "genotype_ids_missing_from_phenotype.tsv"
     ).read_text(encoding="utf-8")
-
-    assert summary["files_processed"] == 2
-    assert {file_summary["source_file"] for file_summary in summary["files"]} == {
-        "example.tsv",
-        "batch/example2.tsv",
+    files_by_source = {
+        file_summary["source_file"]: file_summary for file_summary in summary["files"]
     }
+
+    assert summary["status"] == "qc_issues"
+    assert summary["has_qc_issues"] is True
+    assert summary["files_processed"] == 2
+    assert summary["files_clean"] == 1
+    assert summary["files_with_qc_issues"] == 1
+    assert (
+        sum(1 for file_summary in summary["files"] if file_summary["has_qc_issues"])
+        == summary["files_with_qc_issues"]
+    )
+    assert summary["files_processed"] - summary["files_with_qc_issues"] == summary["files_clean"]
+    assert [file_summary["source_file"] for file_summary in summary["files"]] == [
+        "batch/example2.tsv",
+        "example.tsv",
+    ]
+    assert files_by_source["example.tsv"]["status"] == "qc_issues"
+    assert files_by_source["example.tsv"]["has_qc_issues"] is True
+    assert files_by_source["batch/example2.tsv"]["status"] == "clean"
+    assert files_by_source["batch/example2.tsv"]["has_qc_issues"] is False
     assert "source_file" in genotype_missing
-    assert "batch/example2.tsv" in genotype_missing
+    assert "example.tsv" in genotype_missing
 
 
 def test_missing_required_columns_are_reported(tmp_path: Path) -> None:

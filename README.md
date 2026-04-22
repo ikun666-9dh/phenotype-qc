@@ -78,7 +78,7 @@ The tool now supports:
 - a genotype sample list text file with one sample ID per line
 - single-file mode and directory batch mode
 - a Markdown report
-- a summary JSON file with per-file `column_summary` missingness details plus top-level `status` and `has_qc_issues` fields for automation
+- a summary JSON file with per-file `column_summary` missingness details, per-file `status` / `has_qc_issues`, and top-level `status`, `has_qc_issues`, `files_clean`, and `files_with_qc_issues` fields for automation
 - a per-column summary TSV next to the summary JSON
 - issue detail TSV files under `reports/issues/`
 
@@ -117,11 +117,14 @@ Treat exit code `2` as "QC issues were found" rather than as a crash. The
 checked-in example data may legitimately return `2` because it contains known
 QC findings.
 
-On successful runs, `summary.json` mirrors this with top-level
-`status` and `has_qc_issues` fields:
+On successful runs, `summary.json` keeps the existing top-level `status` and
+`has_qc_issues` fields. It also includes `files_clean` and
+`files_with_qc_issues`, and each entry in `files` includes `status` and
+`has_qc_issues` for automation-friendly single-file and directory-mode runs:
 
 - `status: "clean"` and `has_qc_issues: false` for clean runs
 - `status: "qc_issues"` and `has_qc_issues: true` when QC findings were recorded
+- `files_clean` and `files_with_qc_issues` count clean versus QC-issue files in directory mode
 
 ## Schema Notes
 

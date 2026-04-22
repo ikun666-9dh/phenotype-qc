@@ -592,6 +592,10 @@ def duplicate_value_counts(series: pd.Series) -> list[tuple[object, int]]:
     return [(value, count) for value, count in counts.items() if count > 1]
 
 
+def issue_counts_have_qc_issues(issue_counts: dict[str, object]) -> bool:
+    return any(int(count) > 0 for count in issue_counts.values())
+
+
 def read_table(
     path: Path,
     allow_empty_string_columns: set[str] | None = None,
@@ -898,24 +902,18 @@ def build_summary(
             else:
                 total_issue_counts[name] += len(rows)
 
-    has_qc_issues = any(int(count) > 0 for count in total_issue_counts.values())
-    summary = {
-        "input": str(input_path),
-        "schema": schema_path,
-        "sample_list": sample_list_path,
-        "status": "qc_issues" if has_qc_issues else "clean",
-        "has_qc_issues": has_qc_issues,
-        "files_processed": len(results),
-        "totals": {
-            "row_count": sum(int(result["row_count"]) for result in results),
-            "issue_counts": total_issue_counts,
-        },
-        "files": [
+    file_summaries = []
+    for result in results:
+        issue_counts = dict(result["issue_counts"])  # type: ignore[arg-type]
+        file_has_qc_issues = issue_counts_have_qc_issues(issue_counts)
+        file_summaries.append(
             {
                 "source_file": result["source_file"],
                 "delimiter": result["delimiter"],
                 "row_count": result["row_count"],
                 "column_count": result["column_count"],
+                "status": "qc_issues" if file_has_qc_issues else "clean",
+                "has_qc_issues": file_has_qc_issues,
                 "missing_required_columns": result["missing_required_columns"],
                 "missing_values_by_column": result["missing_values_by_column"],
                 "column_summary": [
@@ -929,10 +927,30 @@ def build_summary(
                     }
                     for row in result["column_summary"]
                 ],
-                "issue_counts": result["issue_counts"],
+                "issue_counts": issue_counts,
             }
-            for result in results
-        ],
+        )
+
+    files_processed = len(results)
+    files_with_qc_issues = sum(
+        1 for file_summary in file_summaries if bool(file_summary["has_qc_issues"])
+    )
+    files_clean = files_processed - files_with_qc_issues
+    has_qc_issues = files_with_qc_issues > 0
+    summary = {
+        "input": str(input_path),
+        "schema": schema_path,
+        "sample_list": sample_list_path,
+        "status": "qc_issues" if has_qc_issues else "clean",
+        "has_qc_issues": has_qc_issues,
+        "files_processed": files_processed,
+        "files_clean": files_clean,
+        "files_with_qc_issues": files_with_qc_issues,
+        "totals": {
+            "row_count": sum(int(result["row_count"]) for result in results),
+            "issue_counts": total_issue_counts,
+        },
+        "files": file_summaries,
     }
     return summary, detail_rows, column_summary_rows
 
@@ -1118,8 +1136,13 @@ def write_column_summary(path: Path, rows: list[dict[str, object]]) -> None:
 def summary_has_qc_issues(summary: dict[str, object]) -> bool:
     if "has_qc_issues" in summary:
         return bool(summary["has_qc_issues"])
-    total_issue_counts = dict(summary["totals"]["issue_counts"])  # type: ignore[index]
-    return any(int(count) > 0 for count in total_issue_counts.values())
+    file_summaries = list(summary.get("files", []))  # type: ignore[arg-type]
+    return any(
+        bool(file_summary["has_qc_issues"])
+        if "has_qc_issues" in file_summary
+        else issue_counts_have_qc_issues(dict(file_summary["issue_counts"]))
+        for file_summary in file_summaries
+    )
 
 
 def main() -> int:
