@@ -1,0 +1,13 @@
+{
+  "id_column": "sample_id",
+  "column_rules": {
+    "sample_id": {
+      "required": true
+    },
+    "plate_well": {
+      "required": true,
+      "numeric": false,
+      "unique": true
+    }
+  }
+}

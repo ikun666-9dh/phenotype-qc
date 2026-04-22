@@ -1,0 +1,51 @@
+{
+  "id_column": "sample_id",
+  "column_rules": {
+    "sample_id": {
+      "required": true
+    },
+    "visit_code": {
+      "required": true,
+      "numeric": false,
+      "unique": true,
+      "regex": "^VISIT_[A-Z0-9]+$",
+      "min_length": 8,
+      "max_length": 12
+    },
+    "study_site": {
+      "required": true,
+      "numeric": false,
+      "regex": "^SITE_[A-Z]{2}$",
+      "min_length": 7,
+      "max_length": 7
+    },
+    "PH": {
+      "required": true,
+      "numeric": true,
+      "min": 100,
+      "max": 130,
+      "missing_rate_threshold": 0.25
+    },
+    "EH": {
+      "required": true,
+      "numeric": true,
+      "min": 45,
+      "max": 55
+    },
+    "CC": {
+      "required": true,
+      "numeric": true,
+      "allowed_values": [
+        0,
+        1,
+        "0",
+        "1"
+      ]
+    },
+    "comment": {
+      "numeric": false,
+      "allow_empty_string": true,
+      "max_length": 40
+    }
+  }
+}

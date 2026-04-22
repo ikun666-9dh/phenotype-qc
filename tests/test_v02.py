@@ -8,6 +8,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+CONFIG_DIR = ROOT / "config"
 FIXTURES_DIR = ROOT / "tests" / "fixtures"
 
 
@@ -2811,6 +2812,181 @@ def test_checked_in_range_rules_schema_is_applied(tmp_path: Path) -> None:
     assert file_summary["issue_counts"]["non_numeric_values"] == 1
     assert file_summary["issue_counts"]["out_of_range_values"] == 0
     assert len(out_of_range_values) == 1
+
+
+def test_checked_in_string_rules_schema_is_applied(tmp_path: Path) -> None:
+    input_path = tmp_path / "repo_string_rules_schema.tsv"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "repo-string-rules-schema"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tvisit_code\n"
+        "S1\tVISIT_A1\n"
+        "S2\tBADCODE1\n"
+        "S3\tVISIT_1234567\n",
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(CONFIG_DIR / "schema_string_rules.json"),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 2, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    regex_fieldnames, regex_rows = read_tsv_rows(detail_dir / "regex_mismatches.tsv")
+    length_fieldnames, length_rows = read_tsv_rows(detail_dir / "length_violations.tsv")
+
+    assert file_summary["issue_counts"]["regex_mismatches"] == 1
+    assert file_summary["issue_counts"]["length_violations"] == 1
+    assert regex_fieldnames == ["source_file", "column", "row", "value", "regex"]
+    assert regex_rows == [
+        {
+            "source_file": "repo_string_rules_schema.tsv",
+            "column": "visit_code",
+            "row": "2",
+            "value": "BADCODE1",
+            "regex": "^VISIT_[A-Z0-9]+$",
+        }
+    ]
+    assert length_fieldnames == [
+        "source_file",
+        "column",
+        "row",
+        "value",
+        "length",
+        "min_length",
+        "max_length",
+    ]
+    assert length_rows == [
+        {
+            "source_file": "repo_string_rules_schema.tsv",
+            "column": "visit_code",
+            "row": "3",
+            "value": "VISIT_1234567",
+            "length": "13",
+            "min_length": "8",
+            "max_length": "12",
+        }
+    ]
+
+
+def test_checked_in_unique_rules_schema_is_applied(tmp_path: Path) -> None:
+    input_path = tmp_path / "repo_unique_rules_schema.tsv"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "repo-unique-rules-schema"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tplate_well\n"
+        "S1\tA01\n"
+        "S2\tB02\n"
+        "S3\tB02\n",
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(CONFIG_DIR / "schema_unique_rules.json"),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 2, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    duplicate_fieldnames, duplicate_rows = read_tsv_rows(
+        detail_dir / "duplicate_column_values.tsv"
+    )
+
+    assert file_summary["issue_counts"]["duplicate_column_values"] == 2
+    assert duplicate_fieldnames == [
+        "source_file",
+        "column",
+        "value",
+        "duplicate_count",
+    ]
+    assert duplicate_rows == [
+        {
+            "source_file": "repo_unique_rules_schema.tsv",
+            "column": "plate_well",
+            "value": "B02",
+            "duplicate_count": "2",
+        },
+    ]
+
+
+def test_checked_in_advanced_schema_is_applied(tmp_path: Path) -> None:
+    input_path = tmp_path / "repo_advanced_schema.tsv"
+    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "repo-advanced-schema"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tvisit_code\tstudy_site\tPH\tEH\tCC\tcomment\n"
+        "S1\tVISIT_A1\tSITE_CA\t120.5\t50.2\t1\tbaseline\n"
+        "S2\tVISIT_B2\tSITE_WA\t118.3\t49.0\t0\t\n"
+        "S3\tVISIT_C3\tSITE_OR\t117.1\t48.8\t1\tfollowup\n",
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--schema",
+        str(CONFIG_DIR / "schema_advanced.json"),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    file_summary = summary["files"][0]
+    visit_summary = next(
+        row for row in file_summary["column_summary"] if row["column"] == "visit_code"
+    )
+    comment_summary = next(
+        row for row in file_summary["column_summary"] if row["column"] == "comment"
+    )
+
+    assert_summary_version_metadata(summary)
+    assert file_summary["status"] == "clean"
+    assert file_summary["has_qc_issues"] is False
+    assert file_summary["issue_counts"]["missing_values"] == 0
+    assert file_summary["issue_counts"]["duplicate_column_values"] == 0
+    assert file_summary["issue_counts"]["regex_mismatches"] == 0
+    assert file_summary["issue_counts"]["length_violations"] == 0
+    assert file_summary["issue_counts"]["out_of_range_values"] == 0
+    assert file_summary["issue_counts"]["invalid_allowed_values"] == 0
+    assert file_summary["issue_counts"]["missing_rate_threshold_violations"] == 0
+    assert visit_summary["missing_count"] == 0
+    assert comment_summary["missing_count"] == 0
 
 
 def test_directory_mode_aggregates_files(tmp_path: Path) -> None:

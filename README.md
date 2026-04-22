@@ -145,16 +145,31 @@ Single-file runs do not create this extra batch-only TSV.
 
 See [CHANGELOG.md](CHANGELOG.md) for a short summary of the current milestone.
 
+## Schema Examples
+
+The repository includes these checked-in example schemas as copyable starting
+points:
+
+- `config/schema.json`: legacy schema form with required columns, numeric
+  columns, allowed values, and missing-rate thresholds
+- `config/schema_column_rules.json`: baseline `column_rules` form with required
+  columns, numeric columns, allowed values, and missing-rate thresholds
+- `config/schema_range_rules.json`: numeric range checks with `min` and `max`
+- `config/schema_string_rules.json`: non-numeric string checks with `regex`,
+  `min_length`, and `max_length`
+- `config/schema_unique_rules.json`: uniqueness checks on a non-ID column with
+  `unique: true`
+- `config/schema_advanced.json`: a realistic mixed example that combines
+  required columns, numeric ranges, allowed values, string rules, non-ID
+  uniqueness, missing-rate thresholds, and `allow_empty_string`
+
+Use any of them directly with `--schema`, then copy the closest example into
+your own config and adjust the column names and rule values for your study.
+
 ## Schema Notes
 
 The schema file must be a JSON object. When present, the CLI supports both the
 legacy top-level fields and the optional `column_rules` form.
-
-The repository includes these checked-in example schemas:
-
-- `config/schema.json` shows the legacy schema form
-- `config/schema_column_rules.json` shows the `column_rules` schema form
-- `config/schema_range_rules.json` shows `column_rules` with numeric range rules
 
 ### Legacy Schema Form
 
@@ -339,6 +354,12 @@ Minimal copyable string-rule example:
   }
 }
 ```
+
+The checked-in example at `config/schema_string_rules.json` shows the same
+pattern using a realistic `visit_code` field, and
+`config/schema_advanced.json` shows how those string rules can be combined with
+numeric checks, allowed values, non-ID uniqueness, thresholds, and
+`allow_empty_string`.
 
 If the schema JSON is malformed or any schema field has the wrong shape, the
 CLI exits before reading input tables or writing outputs and prints a clear

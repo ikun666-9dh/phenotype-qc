@@ -1,0 +1,15 @@
+{
+  "id_column": "sample_id",
+  "column_rules": {
+    "sample_id": {
+      "required": true
+    },
+    "visit_code": {
+      "required": true,
+      "numeric": false,
+      "regex": "^VISIT_[A-Z0-9]+$",
+      "min_length": 8,
+      "max_length": 12
+    }
+  }
+}
