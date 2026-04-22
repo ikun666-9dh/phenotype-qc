@@ -150,9 +150,11 @@ try {
 
     Invoke-CheckedCommand -Command @($venvPython) -Arguments @("-m", "pip", "install", "--upgrade", "pip") -FailureMessage "Failed to upgrade pip in $VenvPath."
     Invoke-CheckedCommand -Command @($venvPython) -Arguments @("-m", "pip", "install", "-r", ".\requirements-dev.txt") -FailureMessage "Failed to install dependencies from .\requirements-dev.txt."
+    Invoke-CheckedCommand -Command @($venvPython) -Arguments @("-m", "pip", "install", "--no-build-isolation", "-e", ".") -FailureMessage "Failed to install phenotype_qc in editable mode."
 
     Write-Host "Setup complete."
     Write-Host "Activate with: $(Join-Path $VenvPath 'Scripts\Activate.ps1')"
+    Write-Host "Run with: python -m phenotype_qc or phenotype-qc"
 }
 finally {
     Pop-Location

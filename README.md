@@ -7,13 +7,32 @@
 - Python 3.11 is preferred for the most reproducible local setup
 - the pinned dependencies in `requirements.txt` and `requirements-dev.txt`
 
-## Quickstart
+## Install
 
-Create the local virtual environment and install the pinned dependencies:
+For the Windows-friendly local setup helper, run:
 
 ```powershell
 .\scripts\setup.ps1
 ```
+
+This creates `.\.venv`, installs the pinned dependencies, and installs the
+project in editable mode so both `python -m phenotype_qc` and `phenotype-qc`
+work from that environment.
+
+For a manual editable install in an existing environment:
+
+```powershell
+python -m pip install -r .\requirements-dev.txt
+python -m pip install --no-build-isolation -e .
+```
+
+If you need to bypass the PowerShell execution policy for a single run, use:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1
+```
+
+## Quickstart
 
 Run the full test suite with the virtual environment interpreter:
 
@@ -38,18 +57,25 @@ The checked-in example data in `data/example.tsv` contains QC findings, so a
 successful example run may legitimately return exit code `2` while still
 writing the normal outputs.
 
-If you need to bypass the PowerShell execution policy for a single run, use:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1
-```
-
 ## v0.2 CLI
 
-Run the CLI on a single file with schema and genotype sample list support:
+After installation, run the CLI on a single file with schema and genotype
+sample list support as a module:
 
 ```powershell
-python .\src\phenotype_qc.py `
+python -m phenotype_qc `
+  --input .\data\example.tsv `
+  --schema .\config\schema.json `
+  --sample-list .\data\genotype_ids.txt `
+  --report-out .\reports\report.md `
+  --summary-out .\reports\summary.json `
+  --detail-dir .\reports\issues
+```
+
+The equivalent console-script form is:
+
+```powershell
+phenotype-qc `
   --input .\data\example.tsv `
   --schema .\config\schema.json `
   --sample-list .\data\genotype_ids.txt `
@@ -61,12 +87,25 @@ python .\src\phenotype_qc.py `
 Run the CLI on a directory for batch processing:
 
 ```powershell
-python .\src\phenotype_qc.py `
+phenotype-qc `
   --input .\data `
   --schema .\config\schema.json `
   --sample-list .\data\genotype_ids.txt `
   --report-out .\reports\batch_report.md `
   --summary-out .\reports\batch_summary.json `
+  --detail-dir .\reports\issues
+```
+
+If you are working directly from a repository checkout, the existing
+script-style path still works:
+
+```powershell
+python .\src\phenotype_qc.py `
+  --input .\data\example.tsv `
+  --schema .\config\schema.json `
+  --sample-list .\data\genotype_ids.txt `
+  --report-out .\reports\report.md `
+  --summary-out .\reports\summary.json `
   --detail-dir .\reports\issues
 ```
 
@@ -81,7 +120,7 @@ The tool now supports:
 - a genotype sample list text file with one sample ID per line
 - single-file mode and directory batch mode
 - a Markdown report
-- a summary JSON file with static `tool_version` and `summary_schema_version` metadata, per-file `column_summary` missingness details, per-file `status` / `has_qc_issues`, and top-level `status`, `has_qc_issues`, `files_clean`, and `files_with_qc_issues` fields for automation
+- a summary JSON file with `tool_version` and `summary_schema_version` metadata, per-file `column_summary` missingness details, per-file `status` / `has_qc_issues`, and top-level `status`, `has_qc_issues`, `files_clean`, and `files_with_qc_issues` fields for automation
 - a per-column summary TSV next to the summary JSON
 - a compact `batch_summary.tsv` next to the summary JSON for directory inputs
 - issue detail TSV files under `reports/issues/`
@@ -130,12 +169,12 @@ On successful runs, `summary.json` keeps the existing top-level `status` and
 `has_qc_issues` fields. It also includes `files_clean` and
 `files_with_qc_issues`, and each entry in `files` includes `status` and
 `has_qc_issues` for automation-friendly single-file and directory-mode runs.
-It also includes static `tool_version` and `summary_schema_version` metadata:
+It also includes `tool_version` and `summary_schema_version` metadata:
 
 - `status: "clean"` and `has_qc_issues: false` for clean runs
 - `status: "qc_issues"` and `has_qc_issues: true` when QC findings were recorded
 - `files_clean` and `files_with_qc_issues` count clean versus QC-issue files in directory mode
-- `tool_version` identifies the checked-in CLI release
+- `tool_version` identifies the CLI release and matches the package metadata version
 - `summary_schema_version` identifies the machine-readable `summary.json` shape
 
 Directory-mode runs also write a compact `batch_summary.tsv` with one row per

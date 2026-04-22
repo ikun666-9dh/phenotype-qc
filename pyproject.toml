@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phenotype-qc"
+dynamic = ["version"]
+description = "Phenotype QC CLI for validating phenotype and sample tables"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "pandas==3.0.2",
+]
+
+[project.scripts]
+phenotype-qc = "phenotype_qc:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+py-modules = ["phenotype_qc", "phenotype_qc_version"]
+
+[tool.setuptools.dynamic]
+version = {attr = "phenotype_qc_version.__version__"}

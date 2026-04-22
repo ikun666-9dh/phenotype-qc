@@ -9,9 +9,10 @@ import sys
 from pathlib import Path
 
 import pandas as pd
+from phenotype_qc_version import __version__ as TOOL_VERSION
 
 
-TOOL_VERSION = "0.1.0"
+__version__ = TOOL_VERSION
 SUMMARY_SCHEMA_VERSION = "1"
 
 
