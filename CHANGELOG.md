@@ -29,3 +29,6 @@ This project keeps a short manual changelog for the current checked-in milestone
   verifies `--version`, runs the test suite, runs single-file and
   directory-mode demos, and checks deterministic outputs under
   `reports/release_check/`.
+- Added a minimal GitHub Actions CI workflow that performs an editable
+  install, runs `pytest`, verifies both `--version` entry points, and runs a
+  deterministic single-file CLI smoke command on Windows and Ubuntu.
