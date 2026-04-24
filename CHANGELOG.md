@@ -24,4 +24,4 @@ checked-in schema example pack.
   checked-in schema examples, concise automation examples, deterministic
   `release_check.ps1`, minimal GitHub Actions CI on Windows and Ubuntu, and
   documented output-contract guardrails with regression tests for
-  `summary.json` and `batch_summary.tsv`.
+  `summary.json` and `batch_summary.tsv`, plus a checked-in release-notes draft.

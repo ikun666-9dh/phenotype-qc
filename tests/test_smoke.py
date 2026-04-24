@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import os
 import json
@@ -11,9 +11,29 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def infer_reports_root(args: tuple[str, ...]) -> str | None:
+    output_flags = {"--out", "--report-out", "--summary-out", "--detail-dir", "--out-dir"}
+    for index, arg in enumerate(args[:-1]):
+        if arg not in output_flags:
+            continue
+        path = Path(args[index + 1])
+        candidate = path if path.name == "reports" else next(
+            (parent for parent in [path, *path.parents] if parent.name == "reports"),
+            None,
+        )
+        if candidate is not None:
+            return str(candidate)
+    return None
+
+
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+    command_args = list(args)
+    if "--reports-root" not in command_args:
+        reports_root = infer_reports_root(args)
+        if reports_root is not None:
+            command_args.extend(["--reports-root", reports_root])
     return subprocess.run(
-        [sys.executable, str(ROOT / "src" / "phenotype_qc.py"), *args],
+        [sys.executable, str(ROOT / "src" / "phenotype_qc.py"), *command_args],
         capture_output=True,
         text=True,
         check=False,
@@ -34,8 +54,13 @@ def build_module_env() -> dict[str, str]:
 
 
 def run_module_cli(*args: str) -> subprocess.CompletedProcess[str]:
+    command_args = list(args)
+    if "--reports-root" not in command_args:
+        reports_root = infer_reports_root(args)
+        if reports_root is not None:
+            command_args.extend(["--reports-root", reports_root])
     return subprocess.run(
-        [sys.executable, "-m", "phenotype_qc", *args],
+        [sys.executable, "-m", "phenotype_qc", *command_args],
         capture_output=True,
         text=True,
         check=False,
@@ -76,7 +101,7 @@ def test_direct_and_module_version_flags_match_single_source_version() -> None:
 
 def test_legacy_out_still_writes_companion_outputs(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "report.md"
 
     input_path.write_text(
         "sample_id\tPH\tEH\tCC\n"
@@ -105,7 +130,7 @@ def test_legacy_out_still_writes_companion_outputs(tmp_path: Path) -> None:
 
 def test_module_entry_point_runs_cli_and_writes_outputs(tmp_path: Path) -> None:
     input_path = tmp_path / "module_example.tsv"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "module-report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "module-report.md"
 
     input_path.write_text(
         "sample_id\tPH\tEH\tCC\n"
@@ -159,3 +184,42 @@ def test_module_exports_the_single_source_version() -> None:
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().splitlines() == [version, version, version]
+
+
+def test_readme_and_automation_docs_cover_current_user_paths() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    automation_examples = (ROOT / "docs" / "automation_examples.md").read_text(
+        encoding="utf-8"
+    )
+    output_contract = (ROOT / "docs" / "output_contract.md").read_text(
+        encoding="utf-8"
+    )
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+
+    assert "## Current Capabilities" in readme
+    assert "## Current Limitations" in readme
+    assert ".\\scripts\\setup.ps1" in readme
+    assert "phenotype-qc --version" in readme
+    assert ".\\scripts\\run_example.ps1" in readme
+    assert ".\\scripts\\run_batch_demo.ps1" in readme
+    assert ".\\scripts\\release_check.ps1" in readme
+    assert "docs/automation_examples.md" in readme
+
+    assert "$LASTEXITCODE" in automation_examples
+    assert "ConvertFrom-Json" in automation_examples
+    assert "batch_summary.tsv" in automation_examples
+    assert "exit code `1`" in automation_examples
+    assert "exit code `2`" in automation_examples
+    assert "summary.json.files[]" in automation_examples
+    assert "summary_schema_version" in automation_examples
+    assert "print_summary_status.ps1" in automation_examples
+
+    assert "## Downstream Consumption Examples" in output_contract
+    assert "summary.json.files[]" in output_contract
+    assert "batch_summary.tsv" in output_contract
+    assert "tool_version" in output_contract
+    assert "summary_schema_version" in output_contract
+    assert "print_summary_status.ps1" in output_contract
+
+    assert "## 0.1.0" in changelog
+
