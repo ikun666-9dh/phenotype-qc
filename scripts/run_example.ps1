@@ -3,14 +3,25 @@ param(
     [string]$InputPath = ".\data\example.tsv",
     [string]$SchemaPath = ".\config\schema.json",
     [string]$SampleListPath = ".\data\genotype_ids.txt",
-    [string]$ReportOut = ".\reports\example\report.md",
-    [string]$SummaryOut = ".\reports\example\summary.json",
-    [string]$DetailDir = ".\reports\example\issues"
+    [string]$ReportsRoot = ".\reports",
+    [string]$ReportOut = "",
+    [string]$SummaryOut = "",
+    [string]$DetailDir = ""
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$resolvedReportsRoot = if ([IO.Path]::IsPathRooted($ReportsRoot)) {
+    $ReportsRoot
+}
+else {
+    Join-Path $repoRoot $ReportsRoot
+}
+$defaultOutputRoot = Join-Path $resolvedReportsRoot "example"
+$resolvedReportOut = if ($ReportOut) { $ReportOut } else { Join-Path $defaultOutputRoot "report.md" }
+$resolvedSummaryOut = if ($SummaryOut) { $SummaryOut } else { Join-Path $defaultOutputRoot "summary.json" }
+$resolvedDetailDir = if ($DetailDir) { $DetailDir } else { Join-Path $defaultOutputRoot "issues" }
 $exitCode = 0
 
 function Resolve-PythonCommandPath {
@@ -75,12 +86,14 @@ try {
         $SchemaPath,
         "--sample-list",
         $SampleListPath,
+        "--reports-root",
+        $resolvedReportsRoot,
         "--report-out",
-        $ReportOut,
+        $resolvedReportOut,
         "--summary-out",
-        $SummaryOut,
+        $resolvedSummaryOut,
         "--detail-dir",
-        $DetailDir
+        $resolvedDetailDir
     )
 
     $hadPythonPath = Test-Path Env:PYTHONPATH

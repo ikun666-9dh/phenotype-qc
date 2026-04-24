@@ -2,6 +2,14 @@
 
 `phenotype_qc` is a small Python CLI for validating phenotype/sample tables and writing report outputs for single-file or batch runs.
 
+## Current Capabilities
+
+- Installable CLI entry points via both `phenotype-qc` and `python -m phenotype_qc`
+- Single-file and directory-mode validation for CSV or TSV phenotype inputs
+- Schema-based validation plus optional genotype sample-list comparison
+- Markdown, JSON, and TSV outputs written under a selected reports root
+- PowerShell helper scripts for setup, demos, testing, and release checks
+
 ## Requirements
 
 - Python 3.11 is preferred for the most reproducible local setup
@@ -101,6 +109,7 @@ phenotype-qc `
   --input .\data\example.tsv `
   --schema .\config\schema.json `
   --sample-list .\data\genotype_ids.txt `
+  --reports-root .\reports `
   --report-out .\reports\report.md `
   --summary-out .\reports\summary.json `
   --detail-dir .\reports\issues
@@ -113,6 +122,7 @@ python -m phenotype_qc `
   --input .\data\example.tsv `
   --schema .\config\schema.json `
   --sample-list .\data\genotype_ids.txt `
+  --reports-root .\reports `
   --report-out .\reports\report.md `
   --summary-out .\reports\summary.json `
   --detail-dir .\reports\issues
@@ -125,6 +135,7 @@ phenotype-qc `
   --input .\data `
   --schema .\config\schema.json `
   --sample-list .\data\genotype_ids.txt `
+  --reports-root .\reports `
   --report-out .\reports\batch_report.md `
   --summary-out .\reports\batch_summary.json `
   --detail-dir .\reports\issues
@@ -138,6 +149,7 @@ python .\src\phenotype_qc.py `
   --input .\data\example.tsv `
   --schema .\config\schema.json `
   --sample-list .\data\genotype_ids.txt `
+  --reports-root .\reports `
   --report-out .\reports\report.md `
   --summary-out .\reports\summary.json `
   --detail-dir .\reports\issues
@@ -145,6 +157,10 @@ python .\src\phenotype_qc.py `
 
 Directory-mode runs also write `.\reports\batch_summary.tsv` next to the JSON
 summary. Single-file runs do not create this extra batch-only TSV.
+
+The optional `--reports-root` flag sets the allowed root for generated outputs.
+If you omit it, the CLI keeps the existing default behavior and treats
+`.\reports\` under the current working directory as the allowed root.
 
 The tool now supports:
 
@@ -159,7 +175,8 @@ The tool now supports:
 - a compact `batch_summary.tsv` next to the summary JSON for directory inputs
 - issue detail TSV files under `reports/issues/`
 
-All generated outputs must stay under `reports/`.
+All generated outputs must stay under the selected reports root. When you do
+not pass `--reports-root`, the default root is `.\reports\`.
 
 The checks include:
 
@@ -216,6 +233,9 @@ processed file. Its columns mirror each file entry's `status`,
 `has_qc_issues`, `row_count`, and `issue_counts` data from `summary.json`.
 Single-file runs do not create this extra batch-only TSV.
 
+The top-level `summary_path` and `column_summary_path` fields in `summary.json`
+are stored relative to the active `--reports-root`.
+
 ## Automation Consumption
 
 For a fixed directory-mode demo against the checked-in sample inputs, run:
@@ -261,6 +281,9 @@ $batchRows | Select-Object source_file, status, has_qc_issues, row_count
 
 `batch_summary.tsv` is generated only for directory inputs, including the
 checked-in batch demo. Single-file runs do not create it.
+
+See [docs/automation_examples.md](docs/automation_examples.md) for additional
+copyable PowerShell automation examples.
 
 See [CHANGELOG.md](CHANGELOG.md) for a short summary of the current milestone.
 
@@ -501,6 +524,25 @@ The Markdown report also includes a per-file missingness table with:
 - the helper scripts run the project from the repository root
 - Markdown, JSON, and TSV outputs are written as UTF-8 with explicit `\n` line endings
 - issue detail TSV files are written in a stable sorted order
+
+## Support Matrix
+
+- Primary local workflow: Windows + PowerShell helper scripts
+- CI coverage: Windows and Ubuntu
+- Supported entry points: `phenotype-qc` and `python -m phenotype_qc`
+
+## Current Limitations
+
+- The schema format is JSON only in this version
+- `batch_summary.tsv` is produced only for directory inputs
+- All generated outputs must stay under the selected reports root
+- The CLI reports QC findings but does not modify input files
+
+## Release Checklist
+
+- Run `.\scripts\release_check.ps1`
+- Confirm the checked outputs under `.\reports\release_check\`
+- Confirm [CHANGELOG.md](CHANGELOG.md) and [docs/release_notes_v0.1.0.md](docs/release_notes_v0.1.0.md) match the release candidate
 
 ## Testing
 

@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   test:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.os }} / py${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -17,6 +17,10 @@ jobs:
         os:
           - windows-latest
           - ubuntu-latest
+        python-version:
+          - "3.11"
+          - "3.12"
+          - "3.13"
 
     defaults:
       run:
@@ -29,7 +33,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
         run: |
@@ -44,11 +48,12 @@ jobs:
         run: phenotype-qc --version
 
       - name: Run pytest suite
-        run: python -m pytest -q tests
+        run: python -m pytest -q --cov=src --cov-report=term-missing tests
 
       - name: Run single-file CLI smoke
         run: |
-          $outputRoot = Join-Path "reports" "ci"
+          $reportsRoot = Join-Path $env:RUNNER_TEMP "phenotype-qc-ci-reports"
+          $outputRoot = Join-Path $reportsRoot "ci"
           $reportOut = Join-Path $outputRoot "report.md"
           $summaryOut = Join-Path $outputRoot "summary.json"
           $detailDir = Join-Path $outputRoot "issues"
@@ -57,6 +62,7 @@ jobs:
             --input data/example.tsv `
             --schema config/schema.json `
             --sample-list data/genotype_ids.txt `
+            --reports-root $reportsRoot `
             --report-out $reportOut `
             --summary-out $summaryOut `
             --detail-dir $detailDir

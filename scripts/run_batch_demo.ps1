@@ -1,5 +1,6 @@
 param(
-    [string]$PythonExecutable = ".\.venv\Scripts\python.exe"
+    [string]$PythonExecutable = ".\.venv\Scripts\python.exe",
+    [string]$ReportsRoot = ".\reports"
 )
 
 $ErrorActionPreference = "Stop"
@@ -8,7 +9,13 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $inputPath = Join-Path $repoRoot "data"
 $schemaPath = Join-Path $repoRoot "config\schema.json"
 $sampleListPath = Join-Path $repoRoot "data\genotype_ids.txt"
-$outputRoot = Join-Path $repoRoot "reports\batch_demo"
+$resolvedReportsRoot = if ([IO.Path]::IsPathRooted($ReportsRoot)) {
+    $ReportsRoot
+}
+else {
+    Join-Path $repoRoot $ReportsRoot
+}
+$outputRoot = Join-Path $resolvedReportsRoot "batch_demo"
 $reportOut = Join-Path $outputRoot "batch_report.md"
 $summaryOut = Join-Path $outputRoot "batch_summary.json"
 $columnSummaryOut = Join-Path $outputRoot "batch_summary_columns.tsv"
@@ -78,6 +85,8 @@ try {
         $schemaPath,
         "--sample-list",
         $sampleListPath,
+        "--reports-root",
+        $resolvedReportsRoot,
         "--report-out",
         $reportOut,
         "--summary-out",

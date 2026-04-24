@@ -141,6 +141,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--input", required=True, help="Path to a CSV/TSV file or a directory.")
     parser.add_argument("--schema", help="Optional schema JSON path.")
     parser.add_argument("--sample-list", help="Optional genotype sample list path.")
+    parser.add_argument(
+        "--reports-root",
+        help="Root directory that all generated outputs must stay under. Defaults to ./reports.",
+    )
     parser.add_argument("--report-out", help="Markdown report path.")
     parser.add_argument("--summary-out", help="JSON summary path.")
     parser.add_argument("--detail-dir", help="Directory for issue detail TSV files.")
@@ -197,8 +201,14 @@ def normalize_sample_ids(series: pd.Series) -> list[str]:
     return [sample_id for sample_id in sample_ids if sample_id]
 
 
-def ensure_under_reports(path: Path) -> Path:
-    reports_root = (Path.cwd() / "reports").resolve()
+def resolve_reports_root(path_text: str | None) -> Path:
+    if path_text:
+        return Path(path_text).resolve()
+    return (Path.cwd() / "reports").resolve()
+
+
+def ensure_under_reports(path: Path, reports_root: Path) -> Path:
+    reports_root = reports_root.resolve()
     resolved = path.resolve()
 
     try:
@@ -207,6 +217,10 @@ def ensure_under_reports(path: Path) -> Path:
         raise ValueError(f"Output path must stay under {reports_root}: {path}") from exc
 
     return path
+
+
+def path_relative_to_reports_root(path: Path, reports_root: Path) -> str:
+    return path.resolve().relative_to(reports_root.resolve()).as_posix()
 
 
 def validate_string_list(field_name: str, value: object) -> list[str]:
@@ -606,7 +620,7 @@ def collect_input_files(input_path: Path) -> list[Path]:
     return files
 
 
-def resolve_outputs(args: argparse.Namespace) -> tuple[Path, Path, Path, Path]:
+def resolve_outputs(args: argparse.Namespace) -> tuple[Path, Path, Path, Path, Path]:
     report_text = args.report_out or args.legacy_report_out
 
     if args.report_out and args.legacy_report_out and args.report_out != args.legacy_report_out:
@@ -615,21 +629,26 @@ def resolve_outputs(args: argparse.Namespace) -> tuple[Path, Path, Path, Path]:
     if not report_text:
         raise ValueError("Provide --report-out, or use the legacy --out alias.")
 
-    report_out = ensure_under_reports(Path(report_text))
+    reports_root = resolve_reports_root(args.reports_root)
+
+    report_out = ensure_under_reports(Path(report_text), reports_root)
     summary_out = ensure_under_reports(
-        Path(args.summary_out) if args.summary_out else report_out.with_suffix(".json")
+        Path(args.summary_out) if args.summary_out else report_out.with_suffix(".json"),
+        reports_root,
     )
     column_summary_out = ensure_under_reports(
-        summary_out.with_name(f"{summary_out.stem}_columns.tsv")
+        summary_out.with_name(f"{summary_out.stem}_columns.tsv"),
+        reports_root,
     )
     detail_dir = ensure_under_reports(
-        Path(args.detail_dir) if args.detail_dir else report_out.parent / "issues"
+        Path(args.detail_dir) if args.detail_dir else report_out.parent / "issues",
+        reports_root,
     )
-    return report_out, summary_out, column_summary_out, detail_dir
+    return report_out, summary_out, column_summary_out, detail_dir, reports_root
 
 
-def batch_summary_output_path(summary_out: Path) -> Path:
-    return ensure_under_reports(summary_out.with_name("batch_summary.tsv"))
+def batch_summary_output_path(summary_out: Path, reports_root: Path) -> Path:
+    return ensure_under_reports(summary_out.with_name("batch_summary.tsv"), reports_root)
 
 
 def source_label(path: Path, input_path: Path) -> str:
@@ -1369,7 +1388,9 @@ def main() -> int:
 
     try:
         schema = load_schema(args.schema)
-        report_out, summary_out, column_summary_out, detail_dir = resolve_outputs(args)
+        report_out, summary_out, column_summary_out, detail_dir, reports_root = resolve_outputs(
+            args
+        )
         sample_list_path, genotype_ids = load_sample_list(args.sample_list)
         input_files = collect_input_files(input_path)
         results = [
@@ -1383,10 +1404,13 @@ def main() -> int:
             results,
         )
         batch_summary_out = (
-            batch_summary_output_path(summary_out) if input_path.is_dir() else None
+            batch_summary_output_path(summary_out, reports_root) if input_path.is_dir() else None
         )
-        summary["summary_path"] = str(summary_out)
-        summary["column_summary_path"] = str(column_summary_out)
+        summary["summary_path"] = path_relative_to_reports_root(summary_out, reports_root)
+        summary["column_summary_path"] = path_relative_to_reports_root(
+            column_summary_out,
+            reports_root,
+        )
         report = build_report(
             input_path,
             summary["schema"],

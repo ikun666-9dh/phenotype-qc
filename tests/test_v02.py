@@ -77,8 +77,22 @@ EXPECTED_ISSUE_COUNT_KEYS = {
 
 
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+    command_args = list(args)
+    if "--reports-root" not in command_args:
+        output_flags = {"--out", "--report-out", "--summary-out", "--detail-dir", "--out-dir"}
+        for index, arg in enumerate(args[:-1]):
+            if arg not in output_flags:
+                continue
+            path = Path(args[index + 1])
+            reports_root = path if path.name == "reports" else next(
+                (parent for parent in [path, *path.parents] if parent.name == "reports"),
+                None,
+            )
+            if reports_root is not None:
+                command_args.extend(["--reports-root", str(reports_root)])
+                break
     return subprocess.run(
-        [sys.executable, str(ROOT / "src" / "phenotype_qc.py"), *args],
+        [sys.executable, str(ROOT / "src" / "phenotype_qc.py"), *command_args],
         capture_output=True,
         text=True,
         check=False,
@@ -208,7 +222,7 @@ def run_single_file_contract_example(tmp_path: Path) -> dict[str, object]:
     input_path = tmp_path / "contract.tsv"
     schema_path = tmp_path / "schema.json"
     sample_list_path = tmp_path / "genotype_ids.txt"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "output-contract-single"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "output-contract-single"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -247,7 +261,7 @@ def run_directory_contract_example(
     input_dir = tmp_path / "data"
     batch_dir = input_dir / "batch"
     schema_path = tmp_path / "schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "output-contract-batch"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "output-contract-batch"
     report_path = output_root / "batch_report.md"
     summary_path = output_root / "batch_summary.json"
     batch_summary_path = output_root / "batch_summary.tsv"
@@ -319,7 +333,7 @@ def test_batch_summary_tsv_header_order_matches_output_contract(tmp_path: Path) 
 def test_successful_run_without_qc_issues_returns_zero(tmp_path: Path) -> None:
     input_path = tmp_path / "clean.tsv"
     schema_path = tmp_path / "schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "clean-success"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "clean-success"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     batch_summary_path = output_root / "batch_summary.tsv"
@@ -365,7 +379,7 @@ def test_successful_run_without_qc_issues_returns_zero(tmp_path: Path) -> None:
 def test_successful_run_with_qc_issues_returns_two_and_writes_outputs(tmp_path: Path) -> None:
     input_path = tmp_path / "findings.tsv"
     schema_path = tmp_path / "schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "success-with-findings"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "success-with-findings"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -410,7 +424,7 @@ def test_successful_run_with_qc_issues_returns_two_and_writes_outputs(tmp_path: 
 
 def test_execution_failure_returns_one(tmp_path: Path) -> None:
     input_path = tmp_path / "missing.tsv"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "execution-failure" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "execution-failure" / "report.md"
 
     result = run_cli(
         "--input",
@@ -427,7 +441,7 @@ def test_execution_failure_returns_one(tmp_path: Path) -> None:
 def test_legacy_schema_fields_still_work_without_column_rules(tmp_path: Path) -> None:
     input_path = tmp_path / "legacy.tsv"
     schema_path = tmp_path / "legacy_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "legacy-schema"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "legacy-schema"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -470,7 +484,7 @@ def test_legacy_schema_fields_still_work_without_column_rules(tmp_path: Path) ->
 def test_column_rules_schema_works(tmp_path: Path) -> None:
     input_path = tmp_path / "column_rules.tsv"
     schema_path = tmp_path / "column_rules.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "column-rules"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "column-rules"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -515,7 +529,7 @@ def test_column_rules_schema_works(tmp_path: Path) -> None:
 def test_unique_column_rule_clean_non_id_column_returns_zero(tmp_path: Path) -> None:
     input_path = tmp_path / "unique_clean.tsv"
     schema_path = tmp_path / "unique_clean_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "unique-clean"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "unique-clean"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -560,7 +574,7 @@ def test_unique_column_rule_clean_non_id_column_returns_zero(tmp_path: Path) -> 
 def test_unique_column_rule_reports_duplicate_values_and_returns_two(tmp_path: Path) -> None:
     input_path = tmp_path / "unique_findings.tsv"
     schema_path = tmp_path / "unique_findings_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "unique-findings"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "unique-findings"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -607,7 +621,7 @@ def test_unique_column_rule_reports_duplicate_values_and_returns_two(tmp_path: P
 def test_min_max_column_rule_allows_values_equal_to_bounds(tmp_path: Path) -> None:
     input_path = tmp_path / "range_equal_bounds.tsv"
     schema_path = tmp_path / "range_equal_bounds_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "range-equal-bounds"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "range-equal-bounds"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -653,7 +667,7 @@ def test_min_max_column_rule_allows_values_equal_to_bounds(tmp_path: Path) -> No
 def test_min_only_column_rule_reports_values_below_bound(tmp_path: Path) -> None:
     input_path = tmp_path / "range_min_only.tsv"
     schema_path = tmp_path / "range_min_only_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "range-min-only"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "range-min-only"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -704,7 +718,7 @@ def test_min_only_column_rule_reports_values_below_bound(tmp_path: Path) -> None
 def test_max_only_column_rule_reports_values_above_bound(tmp_path: Path) -> None:
     input_path = tmp_path / "range_max_only.tsv"
     schema_path = tmp_path / "range_max_only_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "range-max-only"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "range-max-only"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -755,7 +769,7 @@ def test_max_only_column_rule_reports_values_above_bound(tmp_path: Path) -> None
 def test_out_of_range_values_ignore_missing_values(tmp_path: Path) -> None:
     input_path = tmp_path / "range_missing_values.tsv"
     schema_path = tmp_path / "range_missing_values_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "range-missing-values"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "range-missing-values"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -800,7 +814,7 @@ def test_out_of_range_values_ignore_missing_values(tmp_path: Path) -> None:
 def test_out_of_range_values_ignore_allow_empty_string_blanks(tmp_path: Path) -> None:
     input_path = tmp_path / "range_allow_empty_string.tsv"
     schema_path = tmp_path / "range_allow_empty_string_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "range-allow-empty-string"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "range-allow-empty-string"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -846,7 +860,7 @@ def test_out_of_range_values_ignore_allow_empty_string_blanks(tmp_path: Path) ->
 def test_absent_column_with_min_max_does_not_create_out_of_range_values(tmp_path: Path) -> None:
     input_path = tmp_path / "range_absent_column.tsv"
     schema_path = tmp_path / "range_absent_column_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "range-absent-column"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "range-absent-column"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -895,7 +909,7 @@ def test_absent_column_with_min_max_does_not_create_out_of_range_values(tmp_path
 def test_out_of_range_values_skip_non_numeric_present_values(tmp_path: Path) -> None:
     input_path = tmp_path / "range_non_numeric.tsv"
     schema_path = tmp_path / "range_non_numeric_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "range-non-numeric"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "range-non-numeric"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -952,7 +966,7 @@ def test_out_of_range_values_skip_non_numeric_present_values(tmp_path: Path) -> 
 def test_allow_empty_string_true_treats_blank_as_present(tmp_path: Path) -> None:
     input_path = tmp_path / "allow_empty_string.tsv"
     schema_path = tmp_path / "allow_empty_string_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "allow-empty-string-true"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "allow-empty-string-true"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -1011,7 +1025,7 @@ def test_allow_empty_string_changes_only_blank_issue_from_exit_two_to_zero(
     )
 
     without_allow_schema = tmp_path / "without_allow_schema.json"
-    without_allow_output = ROOT / "reports" / "pytest" / tmp_path.name / "only-blank-issue-without-allow"
+    without_allow_output = tmp_path / "reports" / "pytest" / tmp_path.name / "only-blank-issue-without-allow"
     without_allow_schema.write_text(
         json.dumps(build_column_rules_schema()),
         encoding="utf-8",
@@ -1030,7 +1044,7 @@ def test_allow_empty_string_changes_only_blank_issue_from_exit_two_to_zero(
     )
 
     with_allow_schema = tmp_path / "with_allow_schema.json"
-    with_allow_output = ROOT / "reports" / "pytest" / tmp_path.name / "only-blank-issue-with-allow"
+    with_allow_output = tmp_path / "reports" / "pytest" / tmp_path.name / "only-blank-issue-with-allow"
     allow_schema = build_column_rules_schema()
     allow_schema["column_rules"]["PH"]["allow_empty_string"] = True  # type: ignore[index]
     with_allow_schema.write_text(json.dumps(allow_schema), encoding="utf-8")
@@ -1056,7 +1070,7 @@ def test_string_rules_clean_success_when_values_match_regex_and_length(
 ) -> None:
     input_path = tmp_path / "string_rules_clean.tsv"
     schema_path = tmp_path / "string_rules_clean_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "string-rules-clean"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "string-rules-clean"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -1115,7 +1129,7 @@ def test_string_rules_clean_success_when_values_match_regex_and_length(
 def test_regex_mismatch_returns_two_and_writes_detail_rows(tmp_path: Path) -> None:
     input_path = tmp_path / "regex_mismatch.tsv"
     schema_path = tmp_path / "regex_mismatch_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "regex-mismatch"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "regex-mismatch"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -1165,7 +1179,7 @@ def test_regex_mismatch_returns_two_and_writes_detail_rows(tmp_path: Path) -> No
 def test_min_length_violation_is_reported(tmp_path: Path) -> None:
     input_path = tmp_path / "min_length_violation.tsv"
     schema_path = tmp_path / "min_length_violation_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "min-length-violation"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "min-length-violation"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -1217,7 +1231,7 @@ def test_min_length_violation_is_reported(tmp_path: Path) -> None:
 def test_max_length_violation_is_reported(tmp_path: Path) -> None:
     input_path = tmp_path / "max_length_violation.tsv"
     schema_path = tmp_path / "max_length_violation_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "max-length-violation"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "max-length-violation"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -1268,7 +1282,7 @@ def test_max_length_violation_is_reported(tmp_path: Path) -> None:
 def test_combined_min_and_max_length_rules_report_both_sides(tmp_path: Path) -> None:
     input_path = tmp_path / "combined_length_rules.tsv"
     schema_path = tmp_path / "combined_length_rules_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "combined-length-rules"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "combined-length-rules"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -1322,7 +1336,7 @@ def test_string_rules_allow_empty_string_true_blanks_do_not_participate(
 ) -> None:
     input_path = tmp_path / "string_rules_allow_empty_string.tsv"
     schema_path = tmp_path / "string_rules_allow_empty_string_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "string-rules-allow-empty-string"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "string-rules-allow-empty-string"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -1381,7 +1395,7 @@ def test_string_rules_allow_empty_string_true_blanks_do_not_participate(
 def test_unique_column_rule_ignores_missing_values(tmp_path: Path) -> None:
     input_path = tmp_path / "unique_missing_values.tsv"
     schema_path = tmp_path / "unique_missing_values_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "unique-missing-values"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "unique-missing-values"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -1434,7 +1448,7 @@ def test_allow_empty_string_absent_or_false_preserves_current_behavior(tmp_path:
 
     for label, allow_empty_string in (("absent", None), ("false", False)):
         schema_path = tmp_path / f"{label}_schema.json"
-        output_root = ROOT / "reports" / "pytest" / tmp_path.name / f"allow-empty-string-{label}"
+        output_root = tmp_path / "reports" / "pytest" / tmp_path.name / f"allow-empty-string-{label}"
         report_path = output_root / "report.md"
         summary_path = output_root / "summary.json"
         detail_dir = output_root / "issues"
@@ -1479,7 +1493,7 @@ def test_allow_empty_string_absent_or_false_preserves_current_behavior(tmp_path:
 def test_allow_empty_string_works_with_legacy_schema_fields(tmp_path: Path) -> None:
     input_path = tmp_path / "legacy_mixed.tsv"
     schema_path = tmp_path / "legacy_mixed_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "allow-empty-string-legacy-mixed"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "allow-empty-string-legacy-mixed"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -1533,7 +1547,7 @@ def test_allow_empty_string_works_with_legacy_schema_fields(tmp_path: Path) -> N
 def test_unique_column_rule_ignores_allow_empty_string_blanks(tmp_path: Path) -> None:
     input_path = tmp_path / "unique_allow_empty_string.tsv"
     schema_path = tmp_path / "unique_allow_empty_string_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "unique-allow-empty-string"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "unique-allow-empty-string"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -1579,7 +1593,7 @@ def test_unique_column_rule_ignores_allow_empty_string_blanks(tmp_path: Path) ->
 def test_allow_empty_string_only_affects_target_column(tmp_path: Path) -> None:
     input_path = tmp_path / "target_column.tsv"
     schema_path = tmp_path / "target_column_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "allow-empty-string-target-column"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "allow-empty-string-target-column"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -1626,7 +1640,7 @@ def test_allow_empty_string_only_affects_target_column(tmp_path: Path) -> None:
 def test_allow_empty_string_skips_numeric_validation_for_blank_only(tmp_path: Path) -> None:
     input_path = tmp_path / "numeric_interaction.tsv"
     schema_path = tmp_path / "numeric_interaction_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "allow-empty-string-numeric"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "allow-empty-string-numeric"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -1676,7 +1690,7 @@ def test_allow_empty_string_skips_numeric_validation_for_blank_only(tmp_path: Pa
 def test_allow_empty_string_skips_allowed_values_validation_for_blank_only(tmp_path: Path) -> None:
     input_path = tmp_path / "allowed_values_interaction.tsv"
     schema_path = tmp_path / "allowed_values_interaction_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "allow-empty-string-allowed-values"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "allow-empty-string-allowed-values"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -1727,7 +1741,7 @@ def test_allow_empty_string_skips_allowed_values_validation_for_blank_only(tmp_p
 def test_column_rules_override_legacy_fields_per_property(tmp_path: Path) -> None:
     input_path = tmp_path / "mixed_schema.tsv"
     schema_path = tmp_path / "mixed_schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "mixed-schema"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "mixed-schema"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -1790,7 +1804,7 @@ def test_single_file_mode_with_schema_and_sample_list(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
     sample_list_path = tmp_path / "genotype_ids.txt"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "single"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "single"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     column_summary_path = output_root / "summary_columns.tsv"
@@ -1869,7 +1883,7 @@ def test_single_file_mode_with_schema_and_sample_list(tmp_path: Path) -> None:
 def test_missing_rate_equal_to_threshold_is_not_flagged(tmp_path: Path) -> None:
     input_path = tmp_path / "exact_threshold.tsv"
     schema_path = tmp_path / "schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "exact-threshold"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "exact-threshold"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -1929,7 +1943,7 @@ def test_missing_rate_equal_to_threshold_is_not_flagged(tmp_path: Path) -> None:
 def test_schema_rejects_non_numeric_threshold_value(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-threshold-type" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-threshold-type" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -1961,7 +1975,7 @@ def test_schema_rejects_non_numeric_threshold_value(tmp_path: Path) -> None:
 def test_schema_rejects_non_mapping_column_rules(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-column-rules" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-column-rules" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -1990,7 +2004,7 @@ def test_schema_rejects_non_mapping_column_rules(tmp_path: Path) -> None:
 def test_schema_rejects_non_object_column_rule_entry(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-column-rule-entry" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-column-rule-entry" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2019,7 +2033,7 @@ def test_schema_rejects_non_object_column_rule_entry(tmp_path: Path) -> None:
 def test_schema_rejects_non_boolean_allow_empty_string_column_rule(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-allow-empty-string" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-allow-empty-string" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2050,7 +2064,7 @@ def test_schema_rejects_non_boolean_allow_empty_string_column_rule(tmp_path: Pat
 def test_schema_rejects_non_string_regex_column_rule(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-regex-type" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-regex-type" / "report.md"
 
     write_example_input(input_path)
     write_fixture_schema(schema_path, "bad_regex_type.json")
@@ -2071,7 +2085,7 @@ def test_schema_rejects_non_string_regex_column_rule(tmp_path: Path) -> None:
 def test_schema_rejects_invalid_regex_pattern(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-regex-pattern" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-regex-pattern" / "report.md"
 
     write_example_input(input_path)
     write_fixture_schema(schema_path, "bad_regex_pattern.json")
@@ -2095,7 +2109,7 @@ def test_schema_rejects_invalid_regex_pattern(tmp_path: Path) -> None:
 def test_schema_rejects_non_boolean_unique_column_rule(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-unique" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-unique" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2126,7 +2140,7 @@ def test_schema_rejects_non_boolean_unique_column_rule(tmp_path: Path) -> None:
 def test_schema_rejects_boolean_min_column_rule(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-min-bool" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-min-bool" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2160,7 +2174,7 @@ def test_schema_rejects_boolean_min_column_rule(tmp_path: Path) -> None:
 def test_schema_rejects_negative_min_length_column_rule(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-min-length" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-min-length" / "report.md"
 
     write_example_input(input_path)
     write_fixture_schema(schema_path, "bad_min_length_negative.json")
@@ -2184,7 +2198,7 @@ def test_schema_rejects_negative_min_length_column_rule(tmp_path: Path) -> None:
 def test_schema_rejects_non_numeric_max_column_rule(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-max-type" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-max-type" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2215,7 +2229,7 @@ def test_schema_rejects_non_numeric_max_column_rule(tmp_path: Path) -> None:
 def test_schema_rejects_non_integer_max_length_column_rule(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-max-length" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-max-length" / "report.md"
 
     write_example_input(input_path)
     write_fixture_schema(schema_path, "bad_max_length_float.json")
@@ -2239,7 +2253,7 @@ def test_schema_rejects_non_integer_max_length_column_rule(tmp_path: Path) -> No
 def test_schema_rejects_column_rule_min_greater_than_max(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-range-order" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-range-order" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2272,7 +2286,7 @@ def test_schema_rejects_column_rule_min_length_greater_than_max_length(
 ) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-length-order" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-length-order" / "report.md"
 
     write_example_input(input_path)
     write_fixture_schema(schema_path, "bad_length_order.json")
@@ -2296,7 +2310,7 @@ def test_schema_rejects_column_rule_min_length_greater_than_max_length(
 def test_schema_rejects_unique_on_active_id_column(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-unique-id-column" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-unique-id-column" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2328,7 +2342,7 @@ def test_schema_rejects_unique_on_active_id_column(tmp_path: Path) -> None:
 def test_schema_allows_false_unique_on_active_id_column(tmp_path: Path) -> None:
     input_path = tmp_path / "id_column_unique_false.tsv"
     schema_path = tmp_path / "schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "id-column-unique-false"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "id-column-unique-false"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -2381,7 +2395,7 @@ def test_schema_allows_false_unique_on_active_id_column(tmp_path: Path) -> None:
 def test_schema_rejects_string_rules_on_effective_numeric_column(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-string-rule-numeric" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-string-rule-numeric" / "report.md"
 
     write_example_input(input_path)
     write_fixture_schema(schema_path, "bad_string_rule_numeric_column.json")
@@ -2403,7 +2417,7 @@ def test_schema_rejects_string_rules_on_effective_numeric_column(tmp_path: Path)
 def test_schema_rejects_non_numeric_column_rule_missing_rate_threshold(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-column-rule-threshold" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-column-rule-threshold" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2437,7 +2451,7 @@ def test_schema_rejects_non_numeric_column_rule_missing_rate_threshold(tmp_path:
 def test_schema_rejects_nan_threshold_value(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-threshold-nan" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-threshold-nan" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2463,7 +2477,7 @@ def test_schema_rejects_nan_threshold_value(tmp_path: Path) -> None:
 def test_schema_rejects_threshold_outside_zero_to_one_range(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-threshold-range" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-threshold-range" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2492,7 +2506,7 @@ def test_schema_rejects_threshold_outside_zero_to_one_range(tmp_path: Path) -> N
 def test_schema_rejects_non_finite_numeric_threshold_value(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-threshold-non-finite" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-threshold-non-finite" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2520,7 +2534,7 @@ def test_schema_rejects_non_finite_numeric_threshold_value(tmp_path: Path) -> No
 def test_schema_rejects_threshold_below_zero(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-threshold-negative" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-threshold-negative" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2549,7 +2563,7 @@ def test_schema_rejects_threshold_below_zero(tmp_path: Path) -> None:
 def test_schema_rejects_non_object_missing_rate_thresholds(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-threshold-object" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-threshold-object" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2578,7 +2592,7 @@ def test_schema_rejects_non_object_missing_rate_thresholds(tmp_path: Path) -> No
 def test_schema_rejects_non_list_required_columns(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-required-columns" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-required-columns" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2607,7 +2621,7 @@ def test_schema_rejects_non_list_required_columns(tmp_path: Path) -> None:
 def test_schema_rejects_non_list_numeric_columns(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-numeric-columns" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-numeric-columns" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2636,7 +2650,7 @@ def test_schema_rejects_non_list_numeric_columns(tmp_path: Path) -> None:
 def test_schema_rejects_non_mapping_allowed_values(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-allowed-values" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-allowed-values" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2668,7 +2682,7 @@ def test_schema_rejects_non_mapping_allowed_values(tmp_path: Path) -> None:
 def test_schema_rejects_non_string_id_column(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-id-column" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-id-column" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2696,7 +2710,7 @@ def test_schema_rejects_non_string_id_column(tmp_path: Path) -> None:
 def test_schema_rejects_malformed_json(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-json" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-json" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text('{"id_column": "sample_id",', encoding="utf-8")
@@ -2718,7 +2732,7 @@ def test_schema_rejects_malformed_json(tmp_path: Path) -> None:
 def test_schema_rejects_non_object_root(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-schema-root" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-schema-root" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(json.dumps(["sample_id", "PH"]), encoding="utf-8")
@@ -2739,7 +2753,7 @@ def test_schema_rejects_non_object_root(tmp_path: Path) -> None:
 def test_schema_rejects_non_list_allowed_values_entry(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
     schema_path = tmp_path / "schema.json"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-allowed-values-entry" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-allowed-values-entry" / "report.md"
 
     write_example_input(input_path)
     schema_path.write_text(
@@ -2768,7 +2782,7 @@ def test_schema_rejects_non_list_allowed_values_entry(tmp_path: Path) -> None:
 def test_multiple_thresholded_columns_are_flagged_in_one_file(tmp_path: Path) -> None:
     input_path = tmp_path / "multiple_thresholds.tsv"
     schema_path = tmp_path / "schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "multiple-thresholds"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "multiple-thresholds"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -2831,7 +2845,7 @@ def test_multiple_thresholded_columns_are_flagged_in_one_file(tmp_path: Path) ->
 
 def test_checked_in_schema_missing_rate_thresholds_are_applied(tmp_path: Path) -> None:
     input_path = tmp_path / "repo_schema_thresholds.tsv"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "repo-schema-thresholds"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "repo-schema-thresholds"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -2885,7 +2899,7 @@ def test_checked_in_schema_missing_rate_thresholds_are_applied(tmp_path: Path) -
 
 def test_checked_in_column_rules_schema_is_applied(tmp_path: Path) -> None:
     input_path = tmp_path / "repo_column_rules_schema.tsv"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "repo-column-rules-schema"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "repo-column-rules-schema"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -2931,7 +2945,7 @@ def test_checked_in_column_rules_schema_is_applied(tmp_path: Path) -> None:
 
 def test_checked_in_range_rules_schema_is_applied(tmp_path: Path) -> None:
     input_path = tmp_path / "repo_range_rules_schema.tsv"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "repo-range-rules-schema"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "repo-range-rules-schema"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -2970,7 +2984,7 @@ def test_checked_in_range_rules_schema_is_applied(tmp_path: Path) -> None:
 
 def test_checked_in_string_rules_schema_is_applied(tmp_path: Path) -> None:
     input_path = tmp_path / "repo_string_rules_schema.tsv"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "repo-string-rules-schema"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "repo-string-rules-schema"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -3039,7 +3053,7 @@ def test_checked_in_string_rules_schema_is_applied(tmp_path: Path) -> None:
 
 def test_checked_in_unique_rules_schema_is_applied(tmp_path: Path) -> None:
     input_path = tmp_path / "repo_unique_rules_schema.tsv"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "repo-unique-rules-schema"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "repo-unique-rules-schema"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -3092,7 +3106,7 @@ def test_checked_in_unique_rules_schema_is_applied(tmp_path: Path) -> None:
 
 def test_checked_in_advanced_schema_is_applied(tmp_path: Path) -> None:
     input_path = tmp_path / "repo_advanced_schema.tsv"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "repo-advanced-schema"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "repo-advanced-schema"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -3148,7 +3162,7 @@ def test_directory_mode_aggregates_files(tmp_path: Path) -> None:
     batch_dir = input_dir / "batch"
     schema_path = tmp_path / "schema.json"
     sample_list_path = tmp_path / "genotype_ids.txt"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "batch"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "batch"
     report_path = output_root / "batch_report.md"
     summary_path = output_root / "batch_summary.json"
     batch_summary_path = output_root / "batch_summary.tsv"
@@ -3225,7 +3239,7 @@ def test_directory_mode_aggregates_files(tmp_path: Path) -> None:
 def test_missing_required_columns_are_reported(tmp_path: Path) -> None:
     input_path = tmp_path / "missing_column.tsv"
     schema_path = tmp_path / "schema.json"
-    output_root = ROOT / "reports" / "pytest" / tmp_path.name / "missing-columns"
+    output_root = tmp_path / "reports" / "pytest" / tmp_path.name / "missing-columns"
     report_path = output_root / "report.md"
     summary_path = output_root / "summary.json"
     detail_dir = output_root / "issues"
@@ -3263,7 +3277,7 @@ def test_missing_required_columns_are_reported(tmp_path: Path) -> None:
 
 def test_bad_schema_path_returns_error(tmp_path: Path) -> None:
     input_path = tmp_path / "example.tsv"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "bad-schema" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "bad-schema" / "report.md"
 
     input_path.write_text(
         "sample_id\tPH\tEH\tCC\n"
@@ -3286,7 +3300,7 @@ def test_bad_schema_path_returns_error(tmp_path: Path) -> None:
 
 def test_empty_directory_returns_error(tmp_path: Path) -> None:
     input_dir = tmp_path / "empty"
-    report_path = ROOT / "reports" / "pytest" / tmp_path.name / "empty-dir" / "report.md"
+    report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "empty-dir" / "report.md"
     input_dir.mkdir()
 
     result = run_cli(
@@ -3319,7 +3333,7 @@ def test_outputs_must_stay_under_reports(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert "Output path must stay under" in result.stderr
 
-    safe_report_path = ROOT / "reports" / "pytest" / tmp_path.name / "safe" / "report.md"
+    safe_report_path = tmp_path / "reports" / "pytest" / tmp_path.name / "safe" / "report.md"
 
     result = run_cli(
         "--input",
@@ -3328,6 +3342,19 @@ def test_outputs_must_stay_under_reports(tmp_path: Path) -> None:
         str(safe_report_path),
         "--summary-out",
         str(tmp_path / "outside-summary.json"),
+    )
+
+    assert result.returncode == 1
+    assert "Output path must stay under" in result.stderr
+
+    custom_reports_root = tmp_path / "custom-reports"
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--reports-root",
+        str(custom_reports_root),
+        "--report-out",
+        str(safe_report_path),
     )
 
     assert result.returncode == 1
@@ -3344,3 +3371,47 @@ def test_outputs_must_stay_under_reports(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert "Output path must stay under" in result.stderr
+
+
+def test_custom_reports_root_allows_outputs_and_records_relative_summary_paths(
+    tmp_path: Path,
+) -> None:
+    input_path = tmp_path / "custom-root.tsv"
+    reports_root = tmp_path / "custom-reports"
+    output_root = reports_root / "pytest" / tmp_path.name / "custom-root"
+    report_path = output_root / "report.md"
+    summary_path = output_root / "summary.json"
+    column_summary_path = output_root / "summary_columns.tsv"
+    detail_dir = output_root / "issues"
+
+    input_path.write_text(
+        "sample_id\tPH\tEH\tCC\n"
+        "S1\t120.5\t50.2\t1\n",
+        encoding="utf-8",
+    )
+
+    result = run_cli(
+        "--input",
+        str(input_path),
+        "--reports-root",
+        str(reports_root),
+        "--report-out",
+        str(report_path),
+        "--summary-out",
+        str(summary_path),
+        "--detail-dir",
+        str(detail_dir),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert report_path.exists()
+    assert summary_path.exists()
+    assert column_summary_path.exists()
+    assert (detail_dir / "missing_required_columns.tsv").exists()
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert summary["summary_path"] == summary_path.relative_to(reports_root).as_posix()
+    assert summary["column_summary_path"] == column_summary_path.relative_to(
+        reports_root
+    ).as_posix()
+

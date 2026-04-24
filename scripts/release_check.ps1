@@ -1,5 +1,6 @@
 param(
     [string]$PythonExecutable = ".\.venv\Scripts\python.exe",
+    [string]$ReportsRoot = ".\reports",
     [switch]$SkipTests
 )
 
@@ -10,11 +11,17 @@ $inputPath = Join-Path $repoRoot "data"
 $singleInputPath = Join-Path $repoRoot "data\example.tsv"
 $schemaPath = Join-Path $repoRoot "config\schema.json"
 $sampleListPath = Join-Path $repoRoot "data\genotype_ids.txt"
-$singleOutputRoot = Join-Path $repoRoot "reports\release_check\single"
+$resolvedReportsRoot = if ([IO.Path]::IsPathRooted($ReportsRoot)) {
+    $ReportsRoot
+}
+else {
+    Join-Path $repoRoot $ReportsRoot
+}
+$singleOutputRoot = Join-Path $resolvedReportsRoot "release_check\single"
 $singleReportOut = Join-Path $singleOutputRoot "report.md"
 $singleSummaryOut = Join-Path $singleOutputRoot "summary.json"
 $singleDetailDir = Join-Path $singleOutputRoot "issues"
-$batchOutputRoot = Join-Path $repoRoot "reports\release_check\batch"
+$batchOutputRoot = Join-Path $resolvedReportsRoot "release_check\batch"
 $batchReportOut = Join-Path $batchOutputRoot "report.md"
 $batchSummaryOut = Join-Path $batchOutputRoot "summary.json"
 $batchBatchSummaryOut = Join-Path $batchOutputRoot "batch_summary.tsv"
@@ -121,27 +128,6 @@ function Invoke-PhenotypeQcCommand {
     }
 }
 
-function Invoke-CheckedScript {
-    param(
-        [string]$ScriptPath,
-        [string[]]$Arguments,
-        [int[]]$ExpectedExitCodes,
-        [string]$FailureMessage
-    )
-
-    $scriptOutput = & $ScriptPath @Arguments
-    $scriptExitCode = $LASTEXITCODE
-
-    if ($ExpectedExitCodes -notcontains $scriptExitCode) {
-        throw "$FailureMessage Exit code: $scriptExitCode."
-    }
-
-    return [pscustomobject]@{
-        ExitCode = $scriptExitCode
-        Output   = @($scriptOutput)
-    }
-}
-
 function Assert-PathsExist {
     param(
         [string[]]$Paths
@@ -193,16 +179,19 @@ try {
     }
 
     Write-Host "Running single-file demo..."
-    $singleResult = Invoke-CheckedScript -ScriptPath (Join-Path $PSScriptRoot "run_example.ps1") -Arguments @(
-        $resolvedPythonPath,
-        $singleInputPath,
-        $schemaPath,
-        $sampleListPath,
-        $singleReportOut,
-        $singleSummaryOut,
-        $singleDetailDir
-    ) -ExpectedExitCodes @(0, 2) -FailureMessage "Single-file demo failed."
-    $singleExitCode = $singleResult.ExitCode
+    $singleOutput = & (Join-Path $PSScriptRoot "run_example.ps1") `
+        -PythonExecutable $resolvedPythonPath `
+        -InputPath $singleInputPath `
+        -SchemaPath $schemaPath `
+        -SampleListPath $sampleListPath `
+        -ReportsRoot $resolvedReportsRoot `
+        -ReportOut $singleReportOut `
+        -SummaryOut $singleSummaryOut `
+        -DetailDir $singleDetailDir
+    $singleExitCode = $LASTEXITCODE
+    if (@(0, 2) -notcontains $singleExitCode) {
+        throw "Single-file demo failed. Exit code: $singleExitCode."
+    }
 
     Write-Host "Running directory-mode batch demo..."
     $batchResult = Invoke-PhenotypeQcCommand -PhenotypeQcCommand $phenotypeQcCommand -Arguments @(
@@ -212,6 +201,8 @@ try {
         $schemaPath,
         "--sample-list",
         $sampleListPath,
+        "--reports-root",
+        $resolvedReportsRoot,
         "--report-out",
         $batchReportOut,
         "--summary-out",
