@@ -5,6 +5,7 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$pytestExitCode = 0
 
 Push-Location $repoRoot
 try {
@@ -20,7 +21,10 @@ try {
     $env:TMP = $env:TEMP
 
     & $PythonExecutable -m pytest -q .\tests
+    $pytestExitCode = $LASTEXITCODE
 }
 finally {
     Pop-Location
 }
+
+exit $pytestExitCode

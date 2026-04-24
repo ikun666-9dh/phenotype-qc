@@ -68,6 +68,22 @@ def run_powershell_script(
     )
 
 
+def test_test_script_propagates_pytest_exit_code(tmp_path: Path) -> None:
+    wrapper_dir = tmp_path / "bin"
+    wrapper_dir.mkdir()
+    fake_python = wrapper_dir / "fake-python.cmd"
+    fake_python.write_text("@echo off\r\nexit /b 7\r\n", encoding="utf-8")
+
+    result = run_powershell_script(
+        "test.ps1",
+        "-PythonExecutable",
+        str(fake_python),
+        cwd=tmp_path,
+    )
+
+    assert result.returncode == 7
+
+
 def write_schema(path: Path) -> None:
     path.write_text(
         json.dumps(
