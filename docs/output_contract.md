@@ -10,9 +10,9 @@ This is a practical description of what downstream automation may rely on
 today. Future versions may add fields, but automation should continue to key on
 `summary_schema_version` and the fields listed here.
 
-This document covers the legacy default QC output contract only. The
-stats / canonical GWAS-preparation manifests are documented separately in
-`docs/canonical_outputs.md` and use their own row-count semantics.
+This document covers the legacy default QC output contract only. Tool-specific
+GWAS phenotype export manifests are documented separately in
+`docs/gwas_export_contract.md`.
 
 ## `summary.json` Top-Level Fields
 

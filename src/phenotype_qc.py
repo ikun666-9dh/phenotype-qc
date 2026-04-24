@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pandas as pd
+from phenotype_qc_gwas_export import GwasExportConfig, prepare_gwas_exports
 from phenotype_qc_version import __version__ as TOOL_VERSION
 
 
@@ -148,6 +149,56 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--report-out", help="Markdown report path.")
     parser.add_argument("--summary-out", help="JSON summary path.")
     parser.add_argument("--detail-dir", help="Directory for issue detail TSV files.")
+    parser.add_argument(
+        "--gwas-format",
+        dest="gwas_formats",
+        action="append",
+        help="Optional GWAS phenotype export format. Repeat for multiple formats: emmax, gcta, rmvp, gemma.",
+    )
+    parser.add_argument(
+        "--gwas-out-dir",
+        help="Optional GWAS export output directory under the active reports root.",
+    )
+    parser.add_argument(
+        "--gwas-trait",
+        dest="gwas_traits",
+        action="append",
+        help="Trait column to export for GWAS tools. Repeat for multiple traits.",
+    )
+    parser.add_argument(
+        "--gwas-sample-id-column",
+        help="Sample ID column to use for GWAS exports. Defaults to the schema id_column.",
+    )
+    parser.add_argument(
+        "--gwas-fid-column",
+        help="Optional family ID column for EMMAX and GCTA exports.",
+    )
+    parser.add_argument(
+        "--gwas-iid-column",
+        help="Optional individual ID column for EMMAX/GCTA exports and .fam/.tfam order matching.",
+    )
+    parser.add_argument(
+        "--gwas-genotype-order",
+        help="Optional genotype/sample order file (.fam, .tfam, or plain sample list).",
+    )
+    parser.add_argument(
+        "--gwas-covariate",
+        dest="gwas_covariates",
+        action="append",
+        help="Optional quantitative covariate column for GWAS exports. Repeat for multiple columns.",
+    )
+    parser.add_argument(
+        "--gcta-covar",
+        dest="gcta_covariates",
+        action="append",
+        help="Optional discrete GCTA covariate column. Repeat for multiple columns.",
+    )
+    parser.add_argument(
+        "--gcta-missing-token",
+        choices=["NA", "-9"],
+        default="NA",
+        help="Missing-value token for GCTA phenotype export. Defaults to NA.",
+    )
     parser.add_argument(
         "--out",
         dest="legacy_report_out",
@@ -645,6 +696,58 @@ def resolve_outputs(args: argparse.Namespace) -> tuple[Path, Path, Path, Path, P
         reports_root,
     )
     return report_out, summary_out, column_summary_out, detail_dir, reports_root
+
+
+def gwas_export_requested(args: argparse.Namespace) -> bool:
+    return bool(args.gwas_formats)
+
+
+def gwas_export_options_used_without_format(args: argparse.Namespace) -> bool:
+    return any(
+        value
+        for value in [
+            args.gwas_out_dir,
+            args.gwas_traits,
+            args.gwas_sample_id_column,
+            args.gwas_fid_column,
+            args.gwas_iid_column,
+            args.gwas_genotype_order,
+            args.gwas_covariates,
+            args.gcta_covariates,
+        ]
+    )
+
+
+def build_gwas_export_config(
+    args: argparse.Namespace,
+    schema: dict[str, object],
+    report_out: Path,
+    reports_root: Path,
+) -> GwasExportConfig | None:
+    if not gwas_export_requested(args):
+        if gwas_export_options_used_without_format(args):
+            raise ValueError(
+                "GWAS export options require at least one --gwas-format value."
+            )
+        return None
+
+    output_dir = ensure_under_reports(
+        Path(args.gwas_out_dir) if args.gwas_out_dir else report_out.parent / "gwas_exports",
+        reports_root,
+    )
+    formats = list(dict.fromkeys(args.gwas_formats or []))
+    return GwasExportConfig(
+        formats=formats,
+        output_dir=output_dir,
+        trait_columns=list(args.gwas_traits or []),
+        sample_id_column=str(args.gwas_sample_id_column or schema["id_column"]),
+        fid_column=args.gwas_fid_column,
+        iid_column=args.gwas_iid_column,
+        genotype_order_path=args.gwas_genotype_order,
+        quantitative_covariates=list(args.gwas_covariates or []),
+        gcta_discrete_covariates=list(args.gcta_covariates or []),
+        gcta_missing_token=args.gcta_missing_token,
+    )
 
 
 def batch_summary_output_path(summary_out: Path, reports_root: Path) -> Path:
@@ -1391,6 +1494,7 @@ def main() -> int:
         report_out, summary_out, column_summary_out, detail_dir, reports_root = resolve_outputs(
             args
         )
+        gwas_export_config = build_gwas_export_config(args, schema, report_out, reports_root)
         sample_list_path, genotype_ids = load_sample_list(args.sample_list)
         input_files = collect_input_files(input_path)
         results = [
@@ -1411,6 +1515,25 @@ def main() -> int:
             column_summary_out,
             reports_root,
         )
+        gwas_exports = None
+        if gwas_export_config is not None:
+            if input_path.is_dir():
+                raise ValueError(
+                    "GWAS phenotype export currently supports only single-file --input values."
+                )
+            _, export_df, export_allowed_blank_masks = read_table(
+                input_path,
+                columns_allowing_empty_strings(schema),
+            )
+            gwas_exports = prepare_gwas_exports(
+                df=export_df,
+                allowed_blank_masks=export_allowed_blank_masks,
+                input_path=input_path,
+                schema_path=summary["schema"],
+                reports_root=reports_root,
+                summary=summary,
+                config=gwas_export_config,
+            )
         report = build_report(
             input_path,
             summary["schema"],
@@ -1426,6 +1549,11 @@ def main() -> int:
         if batch_summary_out is not None:
             write_batch_summary(batch_summary_out, summary)
         write_detail_tables(detail_dir, detail_rows)
+        if gwas_exports is not None:
+            for export_file in gwas_exports.files:
+                write_text_output(export_file.path, export_file.content)
+            for warning_text in gwas_exports.warnings:
+                print(f"Warning: {warning_text}", file=sys.stderr)
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return EXIT_FAILURE
@@ -1434,6 +1562,8 @@ def main() -> int:
     print(f"Wrote summary to {summary_out}")
     print(f"Wrote column summary to {column_summary_out}")
     print(f"Wrote detail files to {detail_dir}")
+    if gwas_export_config is not None:
+        print(f"Wrote GWAS exports to {gwas_export_config.output_dir}")
     if summary_has_qc_issues(summary):
         return EXIT_QC_ISSUES
     return EXIT_SUCCESS

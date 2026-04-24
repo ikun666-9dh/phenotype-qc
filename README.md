@@ -7,6 +7,7 @@
 - Installable CLI entry points via both `phenotype-qc` and `python -m phenotype_qc`
 - Single-file and directory-mode validation for CSV or TSV phenotype inputs
 - Schema-based validation plus optional genotype sample-list comparison
+- Optional GWAS phenotype export support for EMMAX, GCTA, rMVP, and GEMMA
 - Markdown, JSON, and TSV outputs written under a selected reports root
 - PowerShell helper scripts for setup, demos, testing, and release checks
 
@@ -177,6 +178,138 @@ The tool now supports:
 
 All generated outputs must stay under the selected reports root. When you do
 not pass `--reports-root`, the default root is `.\reports\`.
+
+## GWAS Phenotype Exports
+
+The CLI can optionally write phenotype export files for:
+
+- EMMAX
+- GCTA
+- rMVP
+- GEMMA
+
+These exports are in addition to the normal QC outputs. They do not change the
+existing QC report, summary, detail TSV, or exit-code behavior.
+
+Current export rules:
+
+- GWAS export currently supports only single-file `--input` values
+- all export outputs must stay under the active `--reports-root`
+- `--gwas-out-dir` selects the export directory under that reports root
+- if `--gwas-fid-column` and `--gwas-iid-column` are omitted, both default to
+  the selected sample ID
+- if `--gwas-genotype-order` is provided, exported rows follow that order
+- EMMAX, rMVP, and GEMMA always write missing phenotype values as `NA`
+- GCTA writes missing phenotype values as `NA` by default and supports
+  `--gcta-missing-token -9`
+
+If QC findings are present, the CLI may still write valid GWAS export files and
+return exit code `2`, preserving the existing QC contract.
+
+### EMMAX Example
+
+```powershell
+phenotype-qc `
+  --input .\data\example.tsv `
+  --schema .\config\schema.json `
+  --reports-root .\reports `
+  --report-out .\reports\gwas\report.md `
+  --summary-out .\reports\gwas\summary.json `
+  --detail-dir .\reports\gwas\issues `
+  --gwas-format emmax `
+  --gwas-trait PH `
+  --gwas-trait EH `
+  --gwas-covariate age `
+  --gwas-genotype-order .\data\cohort.tfam `
+  --gwas-out-dir .\reports\gwas\exports
+```
+
+EMMAX writes one no-header phenotype file per selected trait with:
+
+- `FAMID`
+- `INDID`
+- phenotype value
+
+It also writes an optional no-header covariate file that starts with `FAMID`
+and `INDID`.
+
+### GCTA Example
+
+```powershell
+phenotype-qc `
+  --input .\data\example.tsv `
+  --schema .\config\schema.json `
+  --reports-root .\reports `
+  --report-out .\reports\gcta\report.md `
+  --summary-out .\reports\gcta\summary.json `
+  --detail-dir .\reports\gcta\issues `
+  --gwas-format gcta `
+  --gwas-trait PH `
+  --gwas-trait EH `
+  --gwas-covariate age `
+  --gcta-covar sex `
+  --gcta-missing-token -9 `
+  --gwas-out-dir .\reports\gcta\exports
+```
+
+GCTA writes one no-header phenotype file with:
+
+- `FID`
+- `IID`
+- selected phenotype columns in the same order as the CLI flags
+
+It also writes optional no-header `qcovar.tsv` and `covar.tsv` files that start
+with `FID` and `IID`.
+
+### GEMMA Example
+
+```powershell
+phenotype-qc `
+  --input .\data\example.tsv `
+  --schema .\config\schema.json `
+  --reports-root .\reports `
+  --report-out .\reports\gemma\report.md `
+  --summary-out .\reports\gemma\summary.json `
+  --detail-dir .\reports\gemma\issues `
+  --gwas-format gemma `
+  --gwas-trait PH `
+  --gwas-trait EH `
+  --gwas-genotype-order .\data\cohort.fam `
+  --gwas-out-dir .\reports\gemma\exports
+```
+
+GEMMA writes one no-header BIMBAM-style phenotype file with one column per
+selected trait, in the same order as the repeated `--gwas-trait` flags. When
+`--gwas-genotype-order` is supplied, rows follow that genotype/sample order.
+Use the generated file with GEMMA `-p`; GEMMA `-n` selects the 1-based phenotype
+column recorded in `manifest.json`.
+
+### rMVP Example
+
+```powershell
+phenotype-qc `
+  --input .\data\example.tsv `
+  --schema .\config\schema.json `
+  --reports-root .\reports `
+  --report-out .\reports\rmvp\report.md `
+  --summary-out .\reports\rmvp\summary.json `
+  --detail-dir .\reports\rmvp\issues `
+  --gwas-format rmvp `
+  --gwas-trait PH `
+  --gwas-trait EH `
+  --gwas-covariate age `
+  --gwas-genotype-order .\data\genotype_order.txt `
+  --gwas-out-dir .\reports\rmvp\exports
+```
+
+rMVP writes wide headered TSV files whose first column is `taxa`. When an order
+file is supplied, phenotype and covariate outputs follow that order exactly.
+Because rMVP covariates are order-sensitive, check the generated
+`sample_audit.tsv` and `manifest.json` before downstream analysis.
+
+See [docs/gwas_export_contract.md](docs/gwas_export_contract.md) for the
+current output layout, manifest fields, genotype-order behavior, and filename
+sanitization rules.
 
 The checks include:
 
@@ -535,6 +668,7 @@ The Markdown report also includes a per-file missingness table with:
 
 - The schema format is JSON only in this version
 - `batch_summary.tsv` is produced only for directory inputs
+- GWAS phenotype export currently supports only single-file inputs
 - All generated outputs must stay under the selected reports root
 - The CLI reports QC findings but does not modify input files
 
